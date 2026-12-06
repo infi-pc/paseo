@@ -483,6 +483,7 @@ export interface StagedSurfaceRelease {
   runtimeVersion: string;
   summary: string;
   releaseDir: string;
+  archivePath?: string;
   archiveUrl: string;
   manifestUrl: string;
   signedRelease: SignedEnvelope<ReleaseManifestPayload>;
@@ -497,6 +498,7 @@ export async function signAndStageReleaseLocal(options: {
   expectedRuntimeVersion?: string;
   cloudShelfUrl?: string | null;
   cloudUploadToken?: string | null;
+  uploadToCloud?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<StagedSurfaceRelease> {
   const fetchFn = options.fetchImpl ?? fetch;
@@ -543,7 +545,7 @@ export async function signAndStageReleaseLocal(options: {
     : `file://${path.join(releaseDir, "manifest.json")}`;
 
   let uploadedToCloud = false;
-  if (baseUrl && options.cloudUploadToken) {
+  if (options.uploadToCloud !== false && baseUrl && options.cloudUploadToken) {
     const authHeader = { Authorization: `Bearer ${options.cloudUploadToken}` };
     const archiveBytes = await fs.readFile(options.archivePath);
 
@@ -578,6 +580,7 @@ export async function signAndStageReleaseLocal(options: {
     runtimeVersion: manifest.runtimeVersion,
     summary: manifest.summary,
     releaseDir,
+    archivePath: options.archivePath,
     archiveUrl,
     manifestUrl,
     signedRelease,
@@ -618,8 +621,10 @@ export async function loadExistingStagedRelease(options: {
   expectedSourceSha: string;
   summary?: string;
   expectedRuntimeVersion?: string;
+  archivePath?: string | null;
   cloudShelfUrl?: string | null;
   cloudUploadToken?: string | null;
+  uploadToCloud?: boolean;
   alreadyUploadedToCloud?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<StagedSurfaceRelease> {
@@ -659,14 +664,17 @@ export async function loadExistingStagedRelease(options: {
   const manifestUrl = baseUrl
     ? `${baseUrl}/releases/${options.surface}/${manifest.releaseDigest}/manifest.json`
     : `file://${manifestPath}`;
-  const uploadedToCloud = await maybePromoteManifestToCloud({
-    fetchFn,
-    manifestUrl,
-    rawEnvelope,
-    baseUrl,
-    cloudUploadToken: options.cloudUploadToken,
-    alreadyUploadedToCloud: options.alreadyUploadedToCloud,
-  });
+  const uploadedToCloud =
+    options.uploadToCloud === false
+      ? Boolean(options.alreadyUploadedToCloud)
+      : await maybePromoteManifestToCloud({
+          fetchFn,
+          manifestUrl,
+          rawEnvelope,
+          baseUrl,
+          cloudUploadToken: options.cloudUploadToken,
+          alreadyUploadedToCloud: options.alreadyUploadedToCloud,
+        });
 
   return {
     surface: options.surface,
@@ -675,6 +683,7 @@ export async function loadExistingStagedRelease(options: {
     runtimeVersion: manifest.runtimeVersion,
     summary: (options.summary ?? manifest.summary).slice(0, 200),
     releaseDir,
+    archivePath: options.archivePath ?? undefined,
     archiveUrl,
     manifestUrl,
     signedRelease: rawEnvelope as SignedEnvelope<ReleaseManifestPayload>,
@@ -749,6 +758,7 @@ export async function publishChannelSurfaces(options: {
   updateDeviceState?: boolean;
   cloudShelfUrl?: string | null;
   cloudUploadToken?: string | null;
+  uploadToCloud?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<{
   generation: number;
@@ -797,13 +807,16 @@ export async function publishChannelSurfaces(options: {
     surfaces: nextSurfaces,
   };
   const signedChannel = signEnvelope(channelPayload, privateKeyPem, publicKeyPem);
-  const uploadedToCloud = await maybeUploadChannelToCloud({
-    fetchFn,
-    channel: options.channel,
-    signedChannel,
-    cloudShelfUrl: options.cloudShelfUrl,
-    cloudUploadToken: options.cloudUploadToken,
-  });
+  const uploadedToCloud =
+    options.uploadToCloud === false
+      ? false
+      : await maybeUploadChannelToCloud({
+          fetchFn,
+          channel: options.channel,
+          signedChannel,
+          cloudShelfUrl: options.cloudShelfUrl,
+          cloudUploadToken: options.cloudUploadToken,
+        });
 
   await writeJsonAtomic(channelPath, signedChannel);
   if (shouldUpdateDeviceState) {
@@ -820,6 +833,173 @@ export async function publishChannelSurfaces(options: {
     signedChannel,
     uploadedToCloud,
   };
+}
+
+async function uploadSingleSurfaceToCloud(options: {
+  fetchFn: typeof fetch;
+  paths: EditableHomePaths;
+  baseUrl: string;
+  token: string;
+  surface: HotSwappableSurface;
+  releaseDigest: string;
+  archivePath: string | null;
+}): Promise<void> {
+  const authHeader = { Authorization: `Bearer ${options.token}` };
+  const releaseDir = path.join(
+    resolveSurfaceReleasesDir(options.paths, options.surface),
+    options.releaseDigest,
+  );
+  const manifestPath = path.join(releaseDir, "manifest.json");
+  const rawManifest = await fs.readFile(manifestPath, "utf8");
+
+  if (options.archivePath) {
+    const archiveBytes = await fs.readFile(options.archivePath).catch(() => null);
+    if (archiveBytes) {
+      const archiveUrl = `${options.baseUrl}/releases/${options.surface}/${options.releaseDigest}/archive.tar.gz`;
+      const putArchive = await options.fetchFn(archiveUrl, {
+        method: "PUT",
+        headers: { ...authHeader, "Content-Type": "application/gzip" },
+        body: new Uint8Array(archiveBytes),
+      });
+      if (!putArchive.ok && putArchive.status !== 409) {
+        throw new Error(
+          `Cloud archive upload failed (${putArchive.status}): ${await putArchive.text()}`,
+        );
+      }
+    }
+  }
+
+  const manifestUrl = `${options.baseUrl}/releases/${options.surface}/${options.releaseDigest}/manifest.json`;
+  const putManifest = await options.fetchFn(manifestUrl, {
+    method: "PUT",
+    headers: { ...authHeader, "Content-Type": "application/json" },
+    body: rawManifest,
+  });
+  if (!putManifest.ok && putManifest.status !== 409) {
+    throw new Error(
+      `Cloud manifest upload failed (${putManifest.status}): ${await putManifest.text()}`,
+    );
+  }
+}
+
+async function uploadChannelIdempotently(options: {
+  fetchFn: typeof fetch;
+  baseUrl: string;
+  channel: string;
+  channelPath: string;
+  privateKeyPem: string;
+  publicKeyPem: string;
+  token: string;
+  signedChannel: SignedEnvelope<ChannelManifestPayload>;
+  surfaces: Array<{ surface: HotSwappableSurface; releaseDigest: string }>;
+}): Promise<boolean> {
+  const url = `${options.baseUrl}/channels/${options.channel}.json`;
+  const headers = {
+    Authorization: `Bearer ${options.token}`,
+    "Content-Type": "application/json",
+  };
+  const first = await options.fetchFn(url, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify(options.signedChannel),
+  });
+  if (first.ok) return true;
+  if (first.status !== 409) {
+    throw new Error(`Cloud channel update failed (${first.status}): ${await first.text()}`);
+  }
+  const readToken = process.env.EDITABLE_CLOUD_READ_TOKEN ?? options.token;
+  const currentRes = await options.fetchFn(url, {
+    headers: readToken ? { Authorization: `Bearer ${readToken}` } : {},
+  });
+  if (!currentRes.ok) {
+    throw new Error(`Cloud channel conflict and probe failed (${currentRes.status})`);
+  }
+  const remoteEnv = (await currentRes.json()) as unknown;
+  const verifiedRemote = verifySignedEnvelope<ChannelManifestPayload>(
+    remoteEnv,
+    options.publicKeyPem,
+  );
+  if (!verifiedRemote.ok) {
+    throw new Error(`Remote channel conflict with invalid signature: ${verifiedRemote.error}`);
+  }
+  const alreadyMatches = options.surfaces.every(
+    (s) => verifiedRemote.payload.surfaces[s.surface]?.releaseDigest === s.releaseDigest,
+  );
+  if (alreadyMatches) return true;
+
+  const bumpedPayload: ChannelManifestPayload = {
+    ...options.signedChannel.payload,
+    generation:
+      Math.max(verifiedRemote.payload.generation, options.signedChannel.payload.generation) + 1,
+    updatedAt: new Date().toISOString(),
+  };
+  const bumpedEnv = signEnvelope(bumpedPayload, options.privateKeyPem, options.publicKeyPem);
+  const retry = await options.fetchFn(url, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify(bumpedEnv),
+  });
+  if (!retry.ok) {
+    throw new Error(`Cloud channel retry failed (${retry.status}): ${await retry.text()}`);
+  }
+  await writeJsonAtomic(options.channelPath, bumpedEnv);
+  return true;
+}
+
+/**
+ * Idempotently uploads locally published release surface(s) and the signed local
+ * channel envelope to Cloud Shelf. Safe to retry after offline/transient failures.
+ */
+export async function uploadPublishedSurfacesToCloud(options: {
+  paths: EditableHomePaths;
+  channel: string;
+  defaultChannel?: string;
+  cloudShelfUrl: string;
+  cloudUploadToken: string;
+  surfaces: Array<{
+    surface: HotSwappableSurface;
+    releaseDigest: string;
+    archivePath: string | null;
+  }>;
+  fetchImpl?: typeof fetch;
+}): Promise<boolean> {
+  const fetchFn = options.fetchImpl ?? fetch;
+  const baseUrl = options.cloudShelfUrl.replace(/\/+$/, "");
+
+  for (const item of options.surfaces) {
+    await uploadSingleSurfaceToCloud({
+      fetchFn,
+      paths: options.paths,
+      baseUrl,
+      token: options.cloudUploadToken,
+      surface: item.surface,
+      releaseDigest: item.releaseDigest,
+      archivePath: item.archivePath,
+    });
+  }
+
+  const channelPath = resolveChannelFilePath(
+    options.paths,
+    options.channel,
+    options.defaultChannel ?? "prod",
+  );
+  const privateKeyPem = await fs.readFile(options.paths.privateKeyPath, "utf8");
+  const publicKeyPem = await fs.readFile(options.paths.publicKeyPath, "utf8");
+  const verified = await readAndVerifyChannel(channelPath, publicKeyPem, 0);
+  if (!verified.ok) {
+    throw new Error(`Local channel file is invalid: ${verified.error}`);
+  }
+  return uploadChannelIdempotently({
+    fetchFn,
+    baseUrl,
+    channel: options.channel,
+    channelPath,
+    privateKeyPem,
+    publicKeyPem,
+    token: options.cloudUploadToken,
+    signedChannel: verified.envelope,
+    surfaces: options.surfaces,
+  });
 }
 
 /**

@@ -14,7 +14,10 @@ import {
   createNodeEntrypointInvocation,
   resolveDaemonRunnerEntrypoint,
 } from "../daemon/runtime-paths.js";
-import { getBundledCliShimPath } from "../integrations/cli-install/index.js";
+import {
+  getBundledCliShimPath,
+  getBundledEditableCliShimPath,
+} from "../integrations/cli-install/index.js";
 
 const workshopConfigSchema = z.object({
   workshopHome: z.string().min(1).optional(),
@@ -146,6 +149,7 @@ export interface EditableWorkshopDaemonDeps {
     baseEnv: NodeJS.ProcessEnv,
   ) => ReturnType<typeof createNodeEntrypointInvocation>;
   cliShimPath?: () => string;
+  editableCliShimPath?: () => string | null;
 }
 
 export class EditableWorkshopDaemonManager {
@@ -260,6 +264,8 @@ export class EditableWorkshopDaemonManager {
         }))
     )(baseEnv);
 
+    const editableCliShim = (this.deps.editableCliShimPath ?? getBundledEditableCliShimPath)();
+
     try {
       await (this.deps.startInstance ?? startDaemonInstance)({
         home: settings.workshopHome,
@@ -271,6 +277,7 @@ export class EditableWorkshopDaemonManager {
           PASEO_LISTEN: settings.listen,
           EDITABLE_PASEO_HOME: settings.configHome,
           PASEO_CLI: (this.deps.cliShimPath ?? getBundledCliShimPath)(),
+          ...(editableCliShim ? { PASEO_ED_CLI: editableCliShim } : {}),
           PATH: prependPathDir(invocation.env.PATH, path.join(userHome, ".local", "bin")),
         },
         mode: "managed",

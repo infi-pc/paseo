@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -10,6 +11,8 @@ import {
   readAndVerifyWipIndex,
 } from "@getpaseo/editable-core";
 import { runCli } from "./index.js";
+import { PROGRESS_LINE_PREFIX } from "./progress.js";
+import { readShipState } from "./ship-state.js";
 
 const execFileAsync = promisify(execFile);
 const tempDirs: string[] = [];
@@ -25,19 +28,55 @@ async function git(args: string[], cwd: string): Promise<string> {
   return stdout.trim();
 }
 
-async function captureCli(argv: string[]): Promise<{ code: number; stdout: string }> {
+async function captureCli(
+  argv: string[],
+): Promise<{ code: number; stdout: string; stderr: string }> {
   let out = "";
+  let err = "";
   const origWrite = process.stdout.write.bind(process.stdout);
+  const origErr = process.stderr.write.bind(process.stderr);
   process.stdout.write = ((chunk: unknown) => {
     out += String(chunk);
     return true;
   }) as typeof process.stdout.write;
+  process.stderr.write = ((chunk: unknown) => {
+    err += String(chunk);
+    return true;
+  }) as typeof process.stderr.write;
   try {
     const code = await runCli(argv);
-    return { code, stdout: out };
+    return { code, stdout: out, stderr: err };
   } finally {
     process.stdout.write = origWrite;
+    process.stderr.write = origErr;
   }
+}
+
+async function startToggleableCloudShelfServer(shouldFailChannel: () => boolean) {
+  const uploadedPaths: string[] = [];
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const url = req.url ?? "";
+      if (req.method === "PUT") {
+        if (shouldFailChannel() && url.startsWith("/channels/prod.json")) {
+          res.writeHead(503, { "content-type": "text/plain" });
+          res.end("simulated cloud outage");
+          return;
+        }
+        uploadedPaths.push(url);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  return { server, port, uploadedPaths };
 }
 
 afterEach(async () => {
@@ -489,4 +528,253 @@ describe("paseo-ed stage + fast-forward ship + parallel diverged ship", () => {
     expect(shipProto.electronPublish.generation).toBe(3);
     expect(shipProto.daemonPublish.generation).toBe(3);
   });
+
+  it("enforces commitSha/artifactDigest bindings, verify-before-land on diverged base, and resumable push/cloud retries", async () => {
+    const root = await makeTempDir("ed-resumable-ship-");
+    const originBare = path.join(root, "origin.git");
+    const seed = path.join(root, "seed");
+    const edHome = path.join(root, "editable-home");
+
+    await fs.mkdir(originBare, { recursive: true });
+    await git(["init", "--bare", "-b", "paseo-customizations"], originBare);
+    await fs.mkdir(path.join(seed, "packages", "app", "src"), { recursive: true });
+    await git(["init", "-b", "paseo-customizations"], seed);
+    await git(["config", "user.email", "test@example.com"], seed);
+    await git(["config", "user.name", "Test User"], seed);
+    await fs.writeFile(path.join(seed, ".gitignore"), "packages/app/dist/\n", "utf8");
+    await fs.writeFile(
+      path.join(seed, "packages", "app", "src", "home.tsx"),
+      "export const home = 'base';\n",
+    );
+    await git(["add", "-A"], seed);
+    await git(["commit", "-m", "initial"], seed);
+    await git(["remote", "add", "origin", originBare], seed);
+    await git(["push", "-u", "origin", "paseo-customizations"], seed);
+
+    // Local mock Cloud Shelf server that can toggle failures
+    let failCloudChannel = true;
+    const { server, port, uploadedPaths } = await startToggleableCloudShelfServer(
+      () => failCloudChannel,
+    );
+
+    try {
+      process.env.EDITABLE_PASEO_HOME = edHome;
+      process.env.EDITABLE_CLOUD_UPLOAD_TOKEN = "test-upload-token";
+      const paths = getEditablePaths(edHome);
+
+      expect(
+        (
+          await captureCli([
+            "init",
+            "--repo",
+            originBare,
+            "--branch",
+            "paseo-customizations",
+            "--cloud-url",
+            `http://127.0.0.1:${port}`,
+            "--json",
+          ])
+        ).code,
+      ).toBe(0);
+
+      // 1) Binding guard check: stale --expect-sha and --expect-ui-digest reject without touching baseBranch
+      expect((await captureCli(["wip", "create", "bound-wip", "--json"])).code).toBe(0);
+      const wt = path.join(paths.worktreesDir, "bound-wip");
+      await fs.writeFile(
+        path.join(wt, "packages", "app", "src", "btn.tsx"),
+        "export const b = 1;\n",
+      );
+      await fs.mkdir(path.join(wt, "packages", "app", "dist"), { recursive: true });
+      await fs.writeFile(path.join(wt, "packages", "app", "dist", "index.html"), "<html>v1</html>");
+      const staged = JSON.parse(
+        (
+          await captureCli([
+            "stage",
+            "bound-wip",
+            "--summary",
+            "Add button",
+            "--skip-verify",
+            "--skip-export",
+            "--json",
+          ])
+        ).stdout,
+      );
+      const baseBefore = await git(["rev-parse", "refs/heads/paseo-customizations"], paths.repoDir);
+
+      const badSha = await captureCli([
+        "ship",
+        "bound-wip",
+        "--expect-sha",
+        "0".repeat(40),
+        "--skip-verify",
+        "--json",
+      ]);
+      expect(badSha.code).toBe(1);
+      expect(JSON.parse(badSha.stdout)).toMatchObject({ ok: false, code: "STALE_HEAD" });
+
+      const badDigest = await captureCli([
+        "ship",
+        "bound-wip",
+        "--expect-sha",
+        staged.sourceSha,
+        "--expect-ui-digest",
+        "f".repeat(64),
+        "--skip-verify",
+        "--json",
+      ]);
+      expect(badDigest.code).toBe(1);
+      expect(JSON.parse(badDigest.stdout)).toMatchObject({ ok: false, code: "STALE_ARTIFACT" });
+      expect(await git(["rev-parse", "refs/heads/paseo-customizations"], paths.repoDir)).toBe(
+        baseBefore,
+      );
+
+      // 2) Simulated offline push + Cloud Shelf failure -> lands locally, pauses resumable!
+      await git(
+        ["remote", "set-url", "origin", path.join(root, "offline-missing.git")],
+        paths.repoDir,
+      );
+      const firstShip = await captureCli([
+        "ship",
+        "bound-wip",
+        "--expect-sha",
+        staged.sourceSha,
+        "--expect-ui-digest",
+        staged.electronPublish.releaseDigest,
+        "--push",
+        "--upload",
+        "--skip-verify",
+        "--progress",
+        "--json",
+      ]);
+      expect(firstShip.code).toBe(1);
+      const firstJson = JSON.parse(firstShip.stdout);
+      expect(firstJson).toMatchObject({
+        ok: false,
+        resumable: true,
+        landedSha: staged.sourceSha,
+        fastForwarded: true,
+        pushed: false,
+        publishedLocal: true,
+        publishedCloud: false,
+        cleanedWorktree: false,
+      });
+      // Structured progress events emitted cleanly on stderr
+      expect(firstShip.stderr).toContain(PROGRESS_LINE_PREFIX);
+      // Base branch advanced locally and shipState persisted
+      expect(await git(["rev-parse", "refs/heads/paseo-customizations"], paths.repoDir)).toBe(
+        staged.sourceSha,
+      );
+      expect(await readShipState(edHome, "bound-wip")).toMatchObject({
+        landedSha: staged.sourceSha,
+        pushed: false,
+        publishedLocal: true,
+        publishedCloud: false,
+      });
+
+      // 3) Bring git remote + Cloud Shelf back online -> idempotent retry finishes push + cloud upload without bumping generation twice!
+      await git(["remote", "set-url", "origin", originBare], paths.repoDir);
+      failCloudChannel = false;
+      const resumed = await captureCli([
+        "ship",
+        "bound-wip",
+        "--expect-sha",
+        staged.sourceSha,
+        "--push",
+        "--upload",
+        "--skip-verify",
+        "--json",
+      ]);
+      expect(resumed.code).toBe(0);
+      const resumedJson = JSON.parse(resumed.stdout);
+      expect(resumedJson).toMatchObject({
+        ok: true,
+        resumable: false,
+        landedSha: staged.sourceSha,
+        pushed: true,
+        published: true,
+        publishedLocal: true,
+        publishedCloud: true,
+        cleanedWorktree: true,
+      });
+      expect(resumedJson.electronPublish.generation).toBe(firstJson.electronPublish.generation);
+      expect(await readShipState(edHome, "bound-wip")).toBeNull();
+      expect(await git(["rev-parse", "refs/heads/paseo-customizations"], originBare)).toBe(
+        staged.sourceSha,
+      );
+      expect(uploadedPaths.some((p) => p.includes("/channels/prod.json"))).toBe(true);
+
+      // 4) Diverged base branch: verify-before-land merges base into WIP and leaves baseBranch untouched when verify fails!
+      expect((await captureCli(["wip", "create", "diverged-fail", "--json"])).code).toBe(0);
+      const wtDiv = path.join(paths.worktreesDir, "diverged-fail");
+      await fs.writeFile(
+        path.join(wtDiv, "packages", "app", "src", "div.tsx"),
+        "export const d = 1;\n",
+      );
+      await fs.mkdir(path.join(wtDiv, "packages", "app", "dist"), { recursive: true });
+      await fs.writeFile(
+        path.join(wtDiv, "packages", "app", "dist", "index.html"),
+        "<html>div</html>",
+      );
+      expect(
+        (
+          await captureCli([
+            "stage",
+            "diverged-fail",
+            "--summary",
+            "Diverged edit",
+            "--skip-verify",
+            "--skip-export",
+            "--json",
+          ])
+        ).code,
+      ).toBe(0);
+
+      // Advance origin/paseo-customizations independently so diverged-fail is behind base
+      await git(["pull", "--ff-only", "origin", "paseo-customizations"], seed);
+      await fs.writeFile(
+        path.join(seed, "packages", "app", "src", "other.tsx"),
+        "export const o = 2;\n",
+      );
+      await fs.writeFile(
+        path.join(seed, "package.json"),
+        JSON.stringify({ name: "fixture", workspaces: ["packages/app"] }),
+      );
+      await fs.writeFile(
+        path.join(seed, "packages", "app", "package.json"),
+        JSON.stringify({
+          name: "@getpaseo/app",
+          scripts: { typecheck: "node -e 'process.exit(1)'" },
+        }),
+      );
+      await git(["add", "-A"], seed);
+      await git(["commit", "-m", "advance base"], seed);
+      await git(["push", "origin", "paseo-customizations"], seed);
+      const movedBaseSha = await git(["rev-parse", "HEAD"], seed);
+
+      // Provide a local stub oxlint binary so npx never hits the network in this isolated fixture
+      const stubBin = path.join(wtDiv, "node_modules", ".bin");
+      await fs.mkdir(stubBin, { recursive: true });
+      await fs.writeFile(path.join(stubBin, "oxlint"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+
+      // Ship WITHOUT --skip-verify: verify fails on the merged tree, proving baseBranch is untouched!
+      const failedDivShip = await captureCli(["ship", "diverged-fail", "--json"]);
+      expect(failedDivShip.code).toBe(1);
+      const failedDivJson = JSON.parse(failedDivShip.stdout);
+      expect(failedDivJson).toMatchObject({ ok: false, stage: "verify", fastForwarded: false });
+      expect(failedDivJson.mergedSha).toMatch(/^[a-f0-9]{40}$/);
+      // baseBranch MUST still point to movedBaseSha, NOT the unverified mergedSha!
+      expect(await git(["rev-parse", "refs/heads/paseo-customizations"], paths.repoDir)).toBe(
+        movedBaseSha,
+      );
+      // Previously staged artifact was marked stale in branch metadata
+      const staleMeta = JSON.parse(
+        await fs.readFile(path.join(paths.branchesDir, "diverged-fail.json"), "utf8"),
+      );
+      expect(staleMeta.status).toBe("failed");
+      expect(staleMeta.releaseDigest).toBeNull();
+    } finally {
+      delete process.env.EDITABLE_CLOUD_UPLOAD_TOKEN;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 20_000);
 });

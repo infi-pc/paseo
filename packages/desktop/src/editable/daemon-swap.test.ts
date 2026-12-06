@@ -660,4 +660,38 @@ describe("EditableDaemonController & daemon hot-swap", () => {
     expect(loaded.release.releaseDigest).toBe(uiDigest);
     expect(stopDaemon).not.toHaveBeenCalled();
   });
+
+  it("quarantineDaemon falls back to built-in rather than itself when the failing digest was previously lastKnownGood", () => {
+    const root = makeTempDir();
+    const editableHome = path.join(root, "editable");
+    const builtIn = path.join(root, "builtin");
+    mkdirSync(builtIn, { recursive: true });
+    writeFileSync(path.join(builtIn, "index.html"), "<html>builtin</html>");
+
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+    const privateKeyPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const publicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+    mkdirSync(path.join(editableHome, "keys"), { recursive: true });
+    writeFileSync(path.join(editableHome, "keys", "signing.public.pem"), publicKeyPem);
+
+    const daemonRel = writeSignedDaemonRelease(editableHome, privateKeyPem, publicKeyPem, {
+      sourceSha: "a".repeat(40),
+      summary: "Previously healthy daemon",
+      scriptBody: "console.log('ok');\n",
+    });
+    const store = new EditableReleaseStore({
+      builtInDistDir: builtIn,
+      home: editableHome,
+      publicKeyHome: editableHome,
+    });
+    store.switchDaemonRelease(daemonRel.releaseDigest, 1, "prod");
+    expect(store.reportDaemonHealthy(daemonRel.releaseDigest)).toBe(true);
+
+    // If that same digest later fails to boot, quarantineDaemon must fall back to built-in (null),
+    // never returning the quarantined digest itself.
+    const fallback = store.quarantineDaemon(daemonRel.releaseDigest);
+    expect(fallback.releaseDigest).toBeNull();
+    expect(store.isDaemonQuarantined(daemonRel.releaseDigest)).toBe(true);
+    expect(store.activeDaemonDigest).toBeNull();
+  });
 });

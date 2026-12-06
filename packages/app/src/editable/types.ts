@@ -1,4 +1,5 @@
 import type { DiffStat } from "@getpaseo/protocol/diff-stat";
+import type { EditableJobSummary, EditableShipState } from "./plugin-contracts";
 
 export interface EditableHealthDigest {
   recentErrors: number;
@@ -124,6 +125,22 @@ export interface EditableBranchEntry {
   agentId: string | null;
   error: string | null;
   updatedAt: string | null;
+  workspaceId?: string | null;
+  worktreePath?: string | null;
+  headSha?: string | null;
+  dirty?: boolean;
+  shipState?: EditableShipState | null;
+  activeJob?: EditableJobSummary | null;
+}
+
+export interface EditableShipRequest {
+  slug: string;
+  workspaceId?: string | null;
+  expectSha?: string | null;
+  expectUiDigest?: string | null;
+  expectDaemonDigest?: string | null;
+  isRetry?: boolean;
+  push?: boolean;
 }
 
 export interface EditableBranchesSnapshot {
@@ -136,24 +153,6 @@ export interface EditableBranchesSnapshot {
   safeRenderer: boolean;
   main: EditableBranchEntry;
   branches: EditableBranchEntry[];
-}
-
-export interface EditableCreateBranchResult {
-  ok: boolean;
-  slug?: string;
-  branch?: string;
-  worktreePath?: string;
-  error?: string;
-}
-
-export interface EditableShipBranchResult {
-  ok: boolean;
-  fastForwarded?: boolean;
-  autoLoaded?: boolean;
-  releaseDigest?: string | null;
-  daemonReleaseDigest?: string | null;
-  generation?: number;
-  error?: string;
 }
 
 export interface EditableDesktopStatus {
@@ -187,23 +186,11 @@ export interface EditableDesktopBridge {
   loadBranch?: (
     channel: string,
   ) => Promise<{ ok: boolean; uiChanged?: boolean; daemonSwapped?: boolean; error?: string }>;
-  shipBranch?: (slug: string) => Promise<EditableShipBranchResult>;
-  createBranch?: (input: {
-    slug: string;
-    summary?: string;
-    agentId?: string;
-  }) => Promise<EditableCreateBranchResult>;
-  attachBranchAgent?: (slug: string, agentId: string) => Promise<{ ok: boolean; error?: string }>;
-  updateBranchMeta?: (
-    slug: string,
-    patch: { title?: string | null; icon?: string | null },
-  ) => Promise<{ ok: boolean; error?: string }>;
   captureScreenshot?: (input?: {
     rect?: { x: number; y: number; width: number; height: number } | null;
     full?: boolean;
     padding?: number;
   }) => Promise<EditableScreenshotResult>;
-  discardBranch?: (slug: string) => Promise<{ ok: boolean; error?: string }>;
   getWorkshopStatus?: () => Promise<EditableWorkshopDaemonStatus | null>;
   startWorkshopDaemon?: () => Promise<EditableWorkshopDaemonStatus>;
 }

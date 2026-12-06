@@ -4,7 +4,7 @@ import type { AgentPermissionRequest } from "@getpaseo/protocol/agent-types";
 import { Button } from "@/components/ui/button";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import type { StreamItem, ToolCallItem } from "@/types/stream";
-import type { EditableBranchEntry, EditableReferencedElement } from "./types";
+import type { EditableBranchEntry, EditableReferencedElement, EditableShipRequest } from "./types";
 import { EditableDiffStat } from "./EditableDiffStat.web";
 import { EditableLoadButton, EditableShipButton } from "./EditableTooltip.web";
 import {
@@ -51,6 +51,7 @@ export interface EditableChatViewProps {
   icon?: string | null;
   locatorChip?: string | null;
   branch?: EditableBranchEntry | null;
+  daemonListen?: string | null;
   draftControls?: EditableChatDraftControls;
   referencedElements?: ReadonlyArray<EditableReferencedElement>;
   onRemoveReference?: (id: string) => void;
@@ -69,7 +70,7 @@ export interface EditableChatViewProps {
   onClose?: () => void;
   onPopOut?: (agentId: string) => void;
   onLoadBranch?: (channel: string) => void;
-  onShipBranch?: (slug: string) => void;
+  onShipBranch?: (request: EditableShipRequest) => void;
   onTurnFinished?: () => void;
 }
 
@@ -701,9 +702,11 @@ function resolveBranchActionFlags(
     branch.hasChanges ?? (branch.releaseDigest || branch.daemonReleaseDigest),
   );
   const hasLoadableBuild = Boolean(branch.releaseDigest || branch.daemonReleaseDigest);
+  const isRetry = Boolean(branch.shipState);
   return {
     canLoad: hasLoad && hasChanges && hasLoadableBuild && (!branch.loaded || branch.hasUpdate),
-    canShip: hasShip && hasChanges && branch.status === "ready",
+    canShip: hasShip && ((hasChanges && branch.status === "ready") || isRetry),
+    isRetry,
     hasUpdate: branch.hasUpdate,
     canFastForward: branch.canFastForward,
     restartsDaemon: Boolean(branch.requiresDaemonRestartOnLoad),
@@ -712,6 +715,7 @@ function resolveBranchActionFlags(
 
 function ChatHeaderActions({
   branch,
+  daemonListen,
   agentId,
   busy,
   onClose,
@@ -720,19 +724,29 @@ function ChatHeaderActions({
   onShipBranch,
 }: {
   branch?: EditableBranchEntry | null;
+  daemonListen?: string | null;
   agentId: string | null | undefined;
   busy: boolean;
   onClose?: () => void;
   onPopOut?: (agentId: string) => void;
   onLoadBranch?: (channel: string) => void;
-  onShipBranch?: (slug: string) => void;
+  onShipBranch?: (request: EditableShipRequest) => void;
 }) {
   const { t } = useTranslation();
   const handleLoad = useStableEvent(() => {
     if (branch && onLoadBranch) onLoadBranch(branch.channel);
   });
   const handleShip = useStableEvent(() => {
-    if (branch && onShipBranch) onShipBranch(branch.slug);
+    if (!branch || !onShipBranch) return;
+    onShipBranch({
+      slug: branch.slug,
+      workspaceId: branch.workspaceId ?? null,
+      expectSha: branch.sourceSha ?? branch.headSha ?? null,
+      expectUiDigest: branch.releaseDigest ?? null,
+      expectDaemonDigest: branch.daemonReleaseDigest ?? null,
+      isRetry: Boolean(branch.shipState),
+      push: branch.shipState ? !branch.shipState.pushed : undefined,
+    });
   });
   const handlePopOut = useStableEvent(() => {
     if (agentId && onPopOut) onPopOut(agentId);
@@ -749,6 +763,7 @@ function ChatHeaderActions({
           variant={flags.hasUpdate ? "default" : "ghost"}
           disabled={busy}
           restartsRunningDaemon={flags.restartsDaemon}
+          daemonListen={daemonListen}
           onPress={handleLoad}
         />
       ) : null}
@@ -757,6 +772,7 @@ function ChatHeaderActions({
           canFastForward={flags.canFastForward}
           hasUiBuild={Boolean(branch?.releaseDigest)}
           hasDaemonBuild={Boolean(branch?.daemonReleaseDigest || branch?.requiresDaemon)}
+          isRetry={flags.isRetry}
           disabled={busy}
           onPress={handleShip}
         />
@@ -791,6 +807,7 @@ function ChatHeaderBar({
   icon,
   subtitle,
   branch,
+  daemonListen,
   agentId,
   isRunning,
   busy,
@@ -804,6 +821,7 @@ function ChatHeaderBar({
   icon?: string | null;
   subtitle?: string | null;
   branch?: EditableBranchEntry | null;
+  daemonListen?: string | null;
   agentId: string | null | undefined;
   isRunning: boolean;
   busy: boolean;
@@ -811,7 +829,7 @@ function ChatHeaderBar({
   onClose?: () => void;
   onPopOut?: (agentId: string) => void;
   onLoadBranch?: (channel: string) => void;
-  onShipBranch?: (slug: string) => void;
+  onShipBranch?: (request: EditableShipRequest) => void;
 }) {
   const { t } = useTranslation();
   const dotStyle = resolveHeaderDotStyle(branch, isRunning);
@@ -840,6 +858,7 @@ function ChatHeaderBar({
       </div>
       <ChatHeaderActions
         branch={branch}
+        daemonListen={daemonListen}
         agentId={agentId}
         busy={busy}
         onClose={onClose}
@@ -1118,6 +1137,7 @@ export function EditableChatView({
   icon,
   locatorChip,
   branch,
+  daemonListen,
   draftControls,
   referencedElements = EMPTY_REFERENCES,
   onRemoveReference,
@@ -1228,6 +1248,7 @@ export function EditableChatView({
         icon={icon ?? latestMeta?.icon ?? null}
         subtitle={resolveHeaderSubtitle(locatorChip, latestMeta?.title, title)}
         branch={branch}
+        daemonListen={daemonListen}
         agentId={agentId}
         isRunning={composer.isRunning}
         busy={busy}

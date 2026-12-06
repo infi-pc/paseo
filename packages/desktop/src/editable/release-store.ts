@@ -338,9 +338,10 @@ export class EditableReleaseStore {
     }
   }
 
-  private recoveryDaemonRelease(): DaemonRelease {
+  private recoveryDaemonRelease(excludeDigest?: string): DaemonRelease {
+    const candidate = this.state.lastKnownGoodDaemonDigest ?? null;
     return (
-      this.tryDaemonRelease(this.state.lastKnownGoodDaemonDigest ?? null) ?? {
+      (candidate && candidate !== excludeDigest ? this.tryDaemonRelease(candidate) : null) ?? {
         releaseDigest: null,
         releaseDir: null,
         entryPath: null,
@@ -379,7 +380,7 @@ export class EditableReleaseStore {
   }
 
   quarantineDaemon(digest: string): DaemonRelease {
-    const fallback = this.recoveryDaemonRelease();
+    const fallback = this.recoveryDaemonRelease(digest);
     const existing = this.state.quarantinedDaemonDigests ?? [];
     if (!existing.includes(digest)) {
       const wasActive = this.activeDaemon.releaseDigest === digest;
@@ -389,6 +390,10 @@ export class EditableReleaseStore {
           this.state.activeDaemonDigest === digest
             ? fallback.releaseDigest
             : (this.state.activeDaemonDigest ?? null),
+        lastKnownGoodDaemonDigest:
+          this.state.lastKnownGoodDaemonDigest === digest
+            ? fallback.releaseDigest
+            : (this.state.lastKnownGoodDaemonDigest ?? null),
         quarantinedDaemonDigests: [...existing, digest],
       };
       try {

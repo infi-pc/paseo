@@ -15,6 +15,7 @@ import {
   type WipIndexPayload,
 } from "@getpaseo/editable-core";
 import { getBranchAheadBehind, listWipWorktrees } from "./git.js";
+import { readShipState, type ResumableShipState } from "./ship-state.js";
 
 export interface LocalBranchMetadata {
   schemaVersion: 1;
@@ -27,6 +28,8 @@ export interface LocalBranchMetadata {
   summary: string;
   releaseDigest: string | null;
   daemonReleaseDigest: string | null;
+  electronArchivePath?: string | null;
+  daemonArchivePath?: string | null;
   services: EditableService[];
   sourceSha: string;
   generation: number | null;
@@ -79,6 +82,8 @@ function normalizeBranchMetadataRecord(
     summary: stringOrNull(raw.summary) ?? "",
     releaseDigest: stringOrNull(raw.releaseDigest),
     daemonReleaseDigest: stringOrNull(raw.daemonReleaseDigest),
+    electronArchivePath: stringOrNull(raw.electronArchivePath),
+    daemonArchivePath: stringOrNull(raw.daemonArchivePath),
     services: normalizeServices(raw),
     sourceSha: stringOrNull(raw.sourceSha) ?? "",
     generation: typeof raw.generation === "number" ? raw.generation : null,
@@ -303,6 +308,7 @@ function buildBranchSnapshotEntry(
   wt: { slug: string; branch: string | null; path: string; headSha: string; dirty: boolean },
   meta: LocalBranchMetadata | null,
   aheadBehind: { behind: number; ahead: number },
+  shipState: ResumableShipState | null,
 ) {
   const releaseMatchesHead = isReleaseMatchingHead(meta, wt);
   const fields = extractBranchMetaFields(wt.slug, meta);
@@ -316,7 +322,8 @@ function buildBranchSnapshotEntry(
     aheadOfMain: aheadBehind.ahead,
     behindMain: aheadBehind.behind,
     canFastForward: aheadBehind.behind === 0 && !wt.dirty && releaseMatchesHead,
-    alreadyMerged: aheadBehind.ahead === 0 && !wt.dirty && !meta,
+    alreadyMerged: aheadBehind.ahead === 0 && !wt.dirty && !meta && !shipState,
+    shipState,
   };
 }
 
@@ -353,13 +360,15 @@ export async function listBranchesSnapshot(paths: EditableHomePaths, config: Edi
   const branches = [];
 
   for (const wt of worktrees) {
-    const meta = await readBranchMetadata(paths, wt.slug);
-    const aheadBehind = await getBranchAheadBehind(
-      paths.repoDir,
-      config.baseBranch,
-      wt.headSha,
-    ).catch(() => ({ behind: 0, ahead: 0 }));
-    branches.push(buildBranchSnapshotEntry(wt, meta, aheadBehind));
+    const [meta, shipState, aheadBehind] = await Promise.all([
+      readBranchMetadata(paths, wt.slug),
+      readShipState(paths.home, wt.slug),
+      getBranchAheadBehind(paths.repoDir, config.baseBranch, wt.headSha).catch(() => ({
+        behind: 0,
+        ahead: 0,
+      })),
+    ]);
+    branches.push(buildBranchSnapshotEntry(wt, meta, aheadBehind, shipState));
   }
 
   return {

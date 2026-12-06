@@ -12,6 +12,7 @@ import {
   EditableLoadButton,
   EditableShipButton,
 } from "./EditableTooltip.web";
+import type { EditableJobSummary, EditableShipState } from "./plugin-contracts";
 import type {
   EditableBranchAgentRecord,
   EditableBranchEntry,
@@ -20,8 +21,10 @@ import type {
   EditableDesktopStatus,
   EditableReferencedElement,
   EditableService,
+  EditableShipRequest,
   EditableWorkshopDaemonStatus,
 } from "./types";
+import { runBoundShipJob, type EditablePluginController } from "./use-editable-plugin";
 
 export const pillStyle = {
   borderRadius: 6,
@@ -158,8 +161,13 @@ interface MergedBranchRow {
   hasDaemonUpdate: boolean;
   requiresDaemonRestartOnLoad: boolean;
   loaded: boolean;
+  remoteOnly: boolean;
   agentId: string | null;
   error: string | null;
+  workspaceId: string | null;
+  sourceSha: string | null;
+  shipState: EditableShipState | null;
+  activeJob: EditableJobSummary | null;
 }
 
 function inferRowServices(input: {
@@ -232,8 +240,13 @@ function buildMainRow(
     ...updates,
     requiresDaemonRestartOnLoad: Boolean(b?.requiresDaemonRestartOnLoad),
     loaded,
+    remoteOnly: false,
     agentId: null,
     error: null,
+    workspaceId: null,
+    sourceSha: b?.sourceSha ?? null,
+    shipState: null,
+    activeJob: null,
   };
 }
 
@@ -275,8 +288,13 @@ function buildPendingWipRow(
     hasDaemonUpdate: false,
     requiresDaemonRestartOnLoad: false,
     loaded: false,
+    remoteOnly: false,
     agentId: rec.agentId,
     error: null,
+    workspaceId: null,
+    sourceSha: null,
+    shipState: null,
+    activeJob: null,
   };
 }
 
@@ -284,9 +302,21 @@ function resolveMergedWipStatus(
   entry: EditableBranchEntry,
   options: { isShipping: boolean; isAgentRunning: boolean; hasChanges: boolean },
 ): MergedBranchRow["status"] {
-  if (options.isShipping || entry.status === "shipping") return "shipping";
-  if (options.isAgentRunning) return "working";
-  if (!options.hasChanges && entry.status !== "failed") return "idle";
+  if (
+    options.isShipping ||
+    entry.status === "shipping" ||
+    (entry.activeJob?.status === "running" && entry.activeJob.kind === "ship")
+  ) {
+    return "shipping";
+  }
+  if (
+    options.isAgentRunning ||
+    (entry.activeJob?.status === "running" &&
+      (entry.activeJob.kind === "stage" || entry.activeJob.kind === "verify"))
+  ) {
+    return "working";
+  }
+  if (!options.hasChanges && entry.status !== "failed" && !entry.shipState) return "idle";
   return entry.status;
 }
 
@@ -304,6 +334,22 @@ function resolveWipUpdateFlags(
     hasUpdate: b.hasUpdate || hasUiUpdate || hasDaemonUpdate,
     hasUiUpdate,
     hasDaemonUpdate,
+  };
+}
+
+function extractWipMetaExtras(
+  b: EditableBranchEntry,
+  clientAgent: EditableBranchAgentRecord | undefined,
+) {
+  return {
+    loaded: b.loaded,
+    remoteOnly: b.remoteOnly,
+    agentId: clientAgent?.agentId ?? b.agentId,
+    error: b.error,
+    workspaceId: b.workspaceId ?? null,
+    sourceSha: b.sourceSha ?? b.headSha ?? null,
+    shipState: b.shipState ?? null,
+    activeJob: b.activeJob ?? null,
   };
 }
 
@@ -363,9 +409,7 @@ function mergeWipEntryRow(
     requiresDaemon: b.requiresDaemon || Boolean(daemonReleaseDigest),
     ...updates,
     requiresDaemonRestartOnLoad: Boolean(b.requiresDaemonRestartOnLoad),
-    loaded: b.loaded,
-    agentId: ctx.clientAgent?.agentId ?? b.agentId,
-    error: b.error,
+    ...extractWipMetaExtras(b, ctx.clientAgent),
   };
 }
 
@@ -451,6 +495,7 @@ function buildBranchRows(
 function rowTone(row: MergedBranchRow): { tone: StatusTone; pulse: "update" | "work" | null } {
   if (row.hasUpdate) return { tone: "amber", pulse: "update" };
   if (row.status === "working" || row.status === "shipping") return { tone: "blue", pulse: "work" };
+  if (row.shipState) return { tone: "amber", pulse: null };
   if (row.status === "failed") return { tone: "red", pulse: null };
   if (row.hasUnreadReply) return { tone: "blue", pulse: null };
   if (row.loaded || row.status === "ready") return { tone: "green", pulse: null };
@@ -634,8 +679,18 @@ function resolveStatusBadgeProps(
   if (row.status === "shipping") {
     return {
       label: row.behindMain ? t("editable.updatingBranch") : t("editable.shippingBranch"),
-      tooltip: row.behindMain ? t("editable.tooltipUpdating") : t("editable.tooltipShipping"),
+      tooltip:
+        row.activeJob?.message ||
+        (row.behindMain ? t("editable.tooltipUpdating") : t("editable.tooltipShipping")),
       style: workingBadgeStyle,
+    };
+  }
+  if (row.shipState) {
+    return {
+      label: t("editable.shipPausedBadge"),
+      tooltip:
+        row.shipState.publishWarning || row.shipState.pushWarning || t("editable.tooltipRetryShip"),
+      style: warnTagStyle,
     };
   }
   if (row.status === "working") {
@@ -700,12 +755,29 @@ function WipBranchStatusBadge({
   return <InfoBadge label={badge.label} tooltip={badge.tooltip} style={badge.style} />;
 }
 
+function resolveWipActionVisibility(
+  row: MergedBranchRow,
+  canLoadRelease: boolean,
+  canManageWips: boolean,
+) {
+  const hasLoadableBuild = Boolean(row.releaseDigest || row.daemonReleaseDigest);
+  const isRetry = Boolean(row.shipState);
+  return {
+    canLoad: canLoadRelease && row.hasChanges && hasLoadableBuild && (!row.loaded || row.hasUpdate),
+    isRetry,
+    canShip:
+      canManageWips && !row.remoteOnly && ((row.hasChanges && row.status === "ready") || isRetry),
+    canDiscard: canManageWips && !row.remoteOnly && row.status !== "shipping",
+  };
+}
+
 function WipBranchActions({
   row,
   daemonListen,
   isBusyRow,
   canOpenChat,
-  canManage,
+  canLoadRelease,
+  canManageWips,
   onLoad,
   onShip,
   onDiscard,
@@ -715,16 +787,19 @@ function WipBranchActions({
   daemonListen: string | null;
   isBusyRow: boolean;
   canOpenChat: boolean;
-  canManage: boolean;
+  canLoadRelease: boolean;
+  canManageWips: boolean;
   onLoad: () => void;
   onShip: () => void;
   onDiscard: () => void;
   onChat: () => void;
 }) {
   const { t } = useTranslation();
-  const hasLoadableBuild = Boolean(row.releaseDigest || row.daemonReleaseDigest);
-  const canLoad = canManage && row.hasChanges && hasLoadableBuild && (!row.loaded || row.hasUpdate);
-  const canShip = canManage && row.hasChanges && row.status === "ready";
+  const { canLoad, isRetry, canShip, canDiscard } = resolveWipActionVisibility(
+    row,
+    canLoadRelease,
+    canManageWips,
+  );
 
   return (
     <div style={actionsRowStyle}>
@@ -743,6 +818,7 @@ function WipBranchActions({
           canFastForward={row.canFastForward}
           hasUiBuild={Boolean(row.releaseDigest)}
           hasDaemonBuild={Boolean(row.daemonReleaseDigest || row.requiresDaemon)}
+          isRetry={isRetry}
           disabled={isBusyRow}
           onPress={onShip}
         />
@@ -752,10 +828,35 @@ function WipBranchActions({
           {t("editable.openChatShort")}
         </Button>
       ) : null}
-      {canManage && row.status !== "shipping" ? (
+      {canDiscard ? (
         <Button size="sm" variant="ghost" disabled={isBusyRow} onPress={onDiscard}>
           ×
         </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function WipJobProgressBar({ job }: { job: EditableJobSummary | null }) {
+  const pct =
+    job && job.status === "running" && job.pct !== null
+      ? Math.max(4, Math.min(100, Math.round(job.pct)))
+      : null;
+  const fillStyle = useMemo(
+    () => (pct !== null ? ({ ...jobProgressFillStyle, width: `${pct}%` } as const) : null),
+    [pct],
+  );
+  if (!job || job.status !== "running") return null;
+  return (
+    <div data-ed-job-progress="true" style={jobProgressWrapStyle}>
+      <div style={rowBetweenStyle}>
+        <span style={jobProgressTextStyle}>{truncate(job.message, 68)}</span>
+        {pct !== null ? <span style={jobProgressPctStyle}>{pct}%</span> : null}
+      </div>
+      {fillStyle ? (
+        <div style={jobProgressTrackStyle}>
+          <div style={fillStyle} />
+        </div>
       ) : null}
     </div>
   );
@@ -777,7 +878,8 @@ function WipBranchRow({
   branches,
   busy,
   canOpenChat,
-  canManage,
+  canLoadRelease,
+  canManageWips,
   onLoad,
   onShip,
   onDiscard,
@@ -787,17 +889,30 @@ function WipBranchRow({
   branches: EditableBranchesSnapshot | null;
   busy: boolean;
   canOpenChat: boolean;
-  canManage: boolean;
+  canLoadRelease: boolean;
+  canManageWips: boolean;
   onLoad: (channel: string) => void;
-  onShip: (slug: string) => void;
-  onDiscard: (slug: string) => void;
+  onShip: (request: EditableShipRequest) => void;
+  onDiscard: (input: { slug: string; workspaceId: string | null }) => void;
   onOpenChat: (slug: string, agentId: string) => void;
 }) {
   const { t } = useTranslation();
   const { tone, pulse } = rowTone(row);
   const handleLoad = useStableEvent(() => onLoad(row.channel));
-  const handleShip = useStableEvent(() => onShip(row.slug));
-  const handleDiscard = useStableEvent(() => onDiscard(row.slug));
+  const handleShip = useStableEvent(() =>
+    onShip({
+      slug: row.slug,
+      workspaceId: row.workspaceId,
+      expectSha: row.sourceSha,
+      expectUiDigest: row.releaseDigest,
+      expectDaemonDigest: row.daemonReleaseDigest,
+      isRetry: Boolean(row.shipState),
+      push: row.shipState ? !row.shipState.pushed : undefined,
+    }),
+  );
+  const handleDiscard = useStableEvent(() =>
+    onDiscard({ slug: row.slug, workspaceId: row.workspaceId }),
+  );
   const handleChat = useStableEvent(() => {
     if (row.agentId) onOpenChat(row.slug, row.agentId);
   });
@@ -835,6 +950,7 @@ function WipBranchRow({
           {truncate(turnSummary, 96)}
         </div>
       ) : null}
+      <WipJobProgressBar job={row.activeJob} />
       {row.error ? <div style={errorTextStyle}>{truncate(row.error, 100)}</div> : null}
 
       <div style={actionsFooterStyle}>
@@ -843,7 +959,8 @@ function WipBranchRow({
           daemonListen={branches?.daemonListen ?? null}
           isBusyRow={isBusyRow}
           canOpenChat={canOpenChat}
-          canManage={canManage}
+          canLoadRelease={canLoadRelease}
+          canManageWips={canManageWips}
           onLoad={handleLoad}
           onShip={handleShip}
           onDiscard={handleDiscard}
@@ -920,6 +1037,43 @@ function WorkshopFooter({
   );
 }
 
+function WorkshopOfflineBanner({
+  workshop,
+  workshopDaemon,
+  busy,
+  onStartWorkshop,
+}: {
+  workshop: EditableStatusWorkshopInfo;
+  workshopDaemon: EditableWorkshopDaemonStatus | null;
+  busy: boolean;
+  onStartWorkshop: () => void;
+}) {
+  const { t } = useTranslation();
+  const detail = workshopDaemon?.error ?? workshop.workshopError ?? null;
+  const buttonLabel =
+    workshopDaemon?.status === "errored"
+      ? t("editable.restartWorkshop")
+      : t("editable.startWorkshop");
+  return (
+    <div role="status" data-ed-workshop-offline="true" style={offlineBannerStyle}>
+      <div style={offlineBannerTextWrapStyle}>
+        <div style={offlineBannerTitleStyle}>{t("editable.workshopOfflineBanner")}</div>
+        {detail ? <div style={offlineBannerDetailStyle}>{truncate(detail, 90)}</div> : null}
+      </div>
+      {workshop.startWorkshop ? (
+        <Button
+          size="sm"
+          variant="default"
+          disabled={busy || !!workshop.startingWorkshop}
+          onPress={onStartWorkshop}
+        >
+          {workshop.startingWorkshop ? t("editable.workshopStarting") : buttonLabel}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 function StatusPopover({
   bridge,
   branches,
@@ -928,6 +1082,8 @@ function StatusPopover({
   workshop,
   workshopDaemon,
   workshopState,
+  metaOffline,
+  canManageWips,
   dotTone,
   dotPulse,
   preview,
@@ -953,6 +1109,8 @@ function StatusPopover({
   workshop: EditableStatusWorkshopInfo;
   workshopDaemon: EditableWorkshopDaemonStatus | null;
   workshopState: { label: string; tone: StatusTone; ready: boolean };
+  metaOffline: boolean;
+  canManageWips: boolean;
   dotTone: StatusTone;
   dotPulse: "update" | "work" | null;
   preview: boolean;
@@ -963,8 +1121,8 @@ function StatusPopover({
   onPick: () => void;
   onLoadBranch: (channel: string) => void;
   onReloadLoaded: () => void;
-  onShipBranch: (slug: string) => void;
-  onDiscardBranch: (slug: string) => void;
+  onShipBranch: (request: EditableShipRequest) => void;
+  onDiscardBranch: (input: { slug: string; workspaceId: string | null }) => void;
   onOpenChat: (slug: string, agentId: string) => void;
   onStartWorkshop: () => void;
   onSync: () => void;
@@ -972,8 +1130,8 @@ function StatusPopover({
   onRecover: () => void;
 }) {
   const { t } = useTranslation();
-  const canOpenChat = Boolean(workshop.hostId);
-  const canManage = Boolean(bridge?.loadBranch);
+  const canOpenChat = Boolean(workshop.hostId && !metaOffline);
+  const canLoadRelease = Boolean(bridge?.loadBranch);
 
   return (
     <div role="dialog" aria-label={t("editable.statusTitle")} style={popoverStyle}>
@@ -996,6 +1154,15 @@ function StatusPopover({
         </div>
       ) : null}
 
+      {metaOffline ? (
+        <WorkshopOfflineBanner
+          workshop={workshop}
+          workshopDaemon={workshopDaemon}
+          busy={busy}
+          onStartWorkshop={onStartWorkshop}
+        />
+      ) : null}
+
       <div style={sectionStyle}>
         <div style={sectionLabelStyle}>{t("editable.branchesLabel")}</div>
         <div style={branchListStyle}>
@@ -1003,7 +1170,7 @@ function StatusPopover({
             row={main}
             branches={branches}
             busy={busy}
-            hasLoadBranch={canManage}
+            hasLoadBranch={canLoadRelease}
             onLoad={onLoadBranch}
             onReload={onReloadLoaded}
           />
@@ -1014,7 +1181,8 @@ function StatusPopover({
               branches={branches}
               busy={busy}
               canOpenChat={canOpenChat}
-              canManage={canManage}
+              canLoadRelease={canLoadRelease}
+              canManageWips={canManageWips}
               onLoad={onLoadBranch}
               onShip={onShipBranch}
               onDiscard={onDiscardBranch}
@@ -1127,19 +1295,23 @@ function StatusTriggerBar({
 
 function useBranchActions({
   bridge,
+  branches,
   status,
   loadedChannel,
   updateDigest,
   workshop,
+  editablePlugin,
   onPick,
   onRefresh,
   closePopover,
 }: {
   bridge: EditableDesktopBridge | undefined;
+  branches: EditableBranchesSnapshot | null;
   status: EditableDesktopStatus | null;
   loadedChannel: string;
   updateDigest: string | null;
   workshop: EditableStatusWorkshopInfo;
+  editablePlugin?: EditablePluginController;
   onPick: () => void;
   onRefresh?: () => Promise<void>;
   closePopover: () => void;
@@ -1187,48 +1359,63 @@ function useBranchActions({
     });
   });
 
-  const shipBranch = useStableEvent((slug: string) => {
-    if (!bridge?.shipBranch) return;
+  const shipBranch = useStableEvent((req: EditableShipRequest) => {
+    if (!editablePlugin) return;
     setFailed(null);
     setSyncMessage(null);
-    setShippingSlugs((prev) => new Set(prev).add(slug));
+    setShippingSlugs((prev) => new Set(prev).add(req.slug));
     void (async () => {
       try {
-        const res = await bridge.shipBranch!(slug);
-        if (!res.ok) throw new Error(res.error ?? t("editable.desktopFailed"));
-        workshop.clearBranchAgent?.(slug);
+        const outcome = await runBoundShipJob({
+          req,
+          editablePlugin,
+          bridge,
+          branches,
+          loadedChannel,
+        });
+        if (!outcome.ok) throw new Error(outcome.error ?? t("editable.desktopFailed"));
+        workshop.clearBranchAgent?.(req.slug);
+        if (!outcome.autoLoaded) setSyncMessage(t("editable.updateReady"));
         await onRefresh?.();
-        if (!res.autoLoaded) {
-          setSyncMessage(t("editable.updateReady"));
-        }
       } catch (error) {
         setFailed(error instanceof Error ? error.message : t("editable.desktopFailed"));
+        await onRefresh?.();
       } finally {
         setShippingSlugs((prev) => {
           const next = new Set(prev);
-          next.delete(slug);
+          next.delete(req.slug);
           return next;
         });
       }
     })();
   });
 
-  const discardBranch = useStableEvent((slug: string) => {
-    if (!bridge?.discardBranch) return;
+  const discardBranch = useStableEvent((input: { slug: string; workspaceId: string | null }) => {
+    if (!editablePlugin) return;
     void run(async () => {
-      const res = await bridge.discardBranch!(slug);
+      const res = await editablePlugin.discardWip(input.slug, {
+        workspaceId: input.workspaceId,
+        archiveAgent: true,
+      });
       if (!res.ok) throw new Error(res.error ?? t("editable.desktopFailed"));
-      workshop.clearBranchAgent?.(slug, { archive: true });
+      workshop.clearBranchAgent?.(input.slug);
+      if (loadedChannel === `wip-${input.slug}` && bridge?.loadBranch) {
+        await bridge.loadBranch("prod").catch(() => undefined);
+      }
       await onRefresh?.();
     });
   });
 
   const sync = useStableEvent(() => {
     const syncFn = bridge?.syncNow ?? bridge?.syncFromCloudShelf;
-    if (!syncFn) return;
+    if (!syncFn && !editablePlugin) return;
     void run(async () => {
-      const res = await syncFn();
+      const res = syncFn ? await syncFn() : { ok: true, updated: false };
       if (!res.ok) throw new Error(res.error ?? t("editable.desktopFailed"));
+      if (editablePlugin && !editablePlugin.metaOffline) {
+        editablePlugin.triggerGitSync();
+        await editablePlugin.refreshWips();
+      }
       await onRefresh?.();
       if (!res.updated) setSyncMessage(t("editable.upToDate"));
     });
@@ -1404,6 +1591,8 @@ function StatusPopoverPanel({
   wips,
   workshop,
   workshopDaemon,
+  metaOffline,
+  canManageWips,
   summary,
   actions,
   chatReferences,
@@ -1420,6 +1609,8 @@ function StatusPopoverPanel({
   wips: MergedBranchRow[];
   workshop: EditableStatusWorkshopInfo;
   workshopDaemon: EditableWorkshopDaemonStatus | null;
+  metaOffline: boolean;
+  canManageWips: boolean;
   summary: ReturnType<typeof deriveSummaryState>;
   actions: ReturnType<typeof useBranchActions>;
   chatReferences: StatusChatReferenceProps;
@@ -1443,6 +1634,7 @@ function StatusPopoverPanel({
           title={activeChatRow.title || activeChatRow.slug}
           icon={activeChatRow.icon}
           branch={activeChatBranch}
+          daemonListen={branches?.daemonListen ?? null}
           referencedElements={chatReferences.referencedElements}
           onRemoveReference={chatReferences.onRemoveReference}
           onClearReferences={chatReferences.onClearReferences}
@@ -1455,7 +1647,7 @@ function StatusPopoverPanel({
           onClose={onClosePopover}
           onPopOut={workshop.hostId ? actions.openFullChat : undefined}
           onLoadBranch={bridge?.loadBranch ? actions.loadBranch : undefined}
-          onShipBranch={bridge?.shipBranch ? actions.shipBranch : undefined}
+          onShipBranch={canManageWips ? actions.shipBranch : undefined}
           onTurnFinished={onTurnFinished}
         />
       </div>
@@ -1470,6 +1662,8 @@ function StatusPopoverPanel({
       workshop={workshop}
       workshopDaemon={workshopDaemon}
       workshopState={summary.workshopState}
+      metaOffline={metaOffline}
+      canManageWips={canManageWips}
       dotTone={summary.dotTone}
       dotPulse={summary.dotPulse}
       preview={summary.preview}
@@ -1491,12 +1685,24 @@ function StatusPopoverPanel({
   );
 }
 
+function isMetaDaemonOffline(
+  editablePlugin: EditablePluginController | undefined,
+  workshop: EditableStatusWorkshopInfo,
+  workshopDaemon: EditableWorkshopDaemonStatus | null,
+): boolean {
+  if (editablePlugin?.metaOffline) return true;
+  if (!workshop.managedWorkshop) return false;
+  if (workshopDaemon?.status === "stopped" || workshopDaemon?.status === "errored") return true;
+  return workshopDaemon?.status === "running" && workshop.isConnected === false;
+}
+
 export function EditableStatusPill({
   bridge,
   status,
   workshopDaemon,
   branches = null,
   workshop,
+  editablePlugin,
   onPick,
   onRefresh,
   layer,
@@ -1518,6 +1724,7 @@ export function EditableStatusPill({
   workshopDaemon: EditableWorkshopDaemonStatus | null;
   branches?: EditableBranchesSnapshot | null;
   workshop: EditableStatusWorkshopInfo;
+  editablePlugin?: EditablePluginController;
   onPick: () => void;
   onRefresh?: () => Promise<void>;
   layer: number;
@@ -1550,12 +1757,16 @@ export function EditableStatusPill({
   });
 
   const loadedChannel = branches?.loadedChannel ?? status?.activeChannel ?? "prod";
+  const metaOffline = isMetaDaemonOffline(editablePlugin, workshop, workshopDaemon);
+  const canManageWips = Boolean(editablePlugin && !metaOffline);
   const actions = useBranchActions({
     bridge,
+    branches,
     status,
     loadedChannel,
     updateDigest: resolveUpdateDigest(status),
     workshop,
+    editablePlugin,
     onPick,
     onRefresh,
     closePopover,
@@ -1585,6 +1796,7 @@ export function EditableStatusPill({
   });
   const backToBranches = useStableEvent(() => setActiveChatSlug(null));
   const handleTurnFinished = useStableEvent(() => {
+    void editablePlugin?.refreshWips().catch(() => undefined);
     void bridge?.syncNow?.().finally(() => void onRefresh?.());
   });
   const containerStyle = useMemo(
@@ -1637,6 +1849,8 @@ export function EditableStatusPill({
         wips={wips}
         workshop={workshop}
         workshopDaemon={workshopDaemon}
+        metaOffline={metaOffline}
+        canManageWips={canManageWips}
         summary={summary}
         actions={actions}
         chatReferences={chatReferences}
@@ -1944,6 +2158,79 @@ const previewBannerStyle = {
   border: "1px solid rgba(245, 158, 11, 0.35)",
   color: "#fcd34d",
   fontSize: 11,
+} as const;
+
+const offlineBannerStyle = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: 8,
+  padding: "7px 9px",
+  borderRadius: 7,
+  background: "rgba(239, 68, 68, 0.14)",
+  border: "1px solid rgba(239, 68, 68, 0.36)",
+} as const;
+
+const offlineBannerTextWrapStyle = {
+  display: "flex",
+  flexDirection: "column",
+  gap: 2,
+  minWidth: 0,
+} as const;
+
+const offlineBannerTitleStyle = {
+  color: "#fca5a5",
+  fontSize: 11,
+  fontWeight: 600,
+  lineHeight: "15px",
+} as const;
+
+const offlineBannerDetailStyle = {
+  color: "#fecaca",
+  fontSize: 10,
+  lineHeight: "13px",
+} as const;
+
+const jobProgressWrapStyle = {
+  display: "flex",
+  flexDirection: "column",
+  gap: 3,
+  marginTop: 2,
+  padding: "4px 6px",
+  borderRadius: 5,
+  background: "rgba(65, 145, 251, 0.12)",
+  border: "1px solid rgba(65, 145, 251, 0.25)",
+} as const;
+
+const jobProgressTextStyle = {
+  color: "#bfdbfe",
+  fontSize: 10,
+  lineHeight: "13px",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+} as const;
+
+const jobProgressPctStyle = {
+  color: "#93c5fd",
+  fontSize: 10,
+  fontWeight: 600,
+  flexShrink: 0,
+} as const;
+
+const jobProgressTrackStyle = {
+  width: "100%",
+  height: 3,
+  borderRadius: 999,
+  background: "rgba(148, 163, 184, 0.2)",
+  overflow: "hidden",
+} as const;
+
+const jobProgressFillStyle = {
+  height: "100%",
+  borderRadius: 999,
+  background: "#4191fb",
+  transition: "width 180ms ease-out",
 } as const;
 
 const actionsFooterStyle = {

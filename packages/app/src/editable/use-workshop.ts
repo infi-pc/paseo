@@ -18,6 +18,7 @@ import type {
   EditableWorkshopConfig,
   EditableWorkshopDaemonStatus,
 } from "./types";
+import type { EditablePluginController } from "./use-editable-plugin";
 import { sendWorkshopEdit, slugifyEditRequest, WORKSHOP_NAME } from "./workshop-client";
 
 const STORAGE_KEY = "paseo.editable.workshop";
@@ -45,6 +46,7 @@ export interface UseWorkshopOptions {
   bridge?: EditableDesktopBridge;
   workshopDaemon?: EditableWorkshopDaemonStatus | null;
   branches?: EditableBranchesSnapshot | null;
+  editablePlugin?: Pick<EditablePluginController, "createWip" | "updateWipMeta" | "refreshWips">;
   refreshDesktop?: () => Promise<void>;
 }
 
@@ -93,15 +95,23 @@ function resolveBranchSendTarget(input: {
 }
 
 async function prepareWorktreeForSend(
-  bridge: EditableDesktopBridge | undefined,
+  editablePlugin: UseWorkshopOptions["editablePlugin"],
   slug: string,
-): Promise<string | null> {
-  if (!bridge?.createBranch) return null;
-  const created = await bridge.createBranch({ slug });
+  summary: string,
+  serverId: string | null,
+): Promise<{ worktreePath: string | null; workspaceId: string | null }> {
+  if (!editablePlugin?.createWip) return { worktreePath: null, workspaceId: null };
+  const created = await editablePlugin.createWip(
+    { slug, summary: summary.slice(0, 120) },
+    serverId ?? undefined,
+  );
   if (!created.ok) {
     throw new Error(created.error ?? `Failed to create worktree ${slug}`);
   }
-  return created.worktreePath ?? null;
+  return {
+    worktreePath: created.worktreePath ?? null,
+    workspaceId: created.workspaceId ?? null,
+  };
 }
 
 function pickTrimmed(...values: Array<string | null | undefined>): string | null {
@@ -136,17 +146,45 @@ function maybeRepairPreambleTitle(
   }
 }
 
+function resolveEffectiveHostId(
+  managedWorkshop: boolean,
+  workshopDaemon: EditableWorkshopDaemonStatus | null,
+  configuredHostId: string | null,
+): string | null {
+  if (!managedWorkshop) return configuredHostId;
+  return workshopDaemon?.status === "running" ? (workshopDaemon.serverId ?? null) : null;
+}
+
+async function resolveWorktreeTarget(input: {
+  branches: EditableBranchesSnapshot | null;
+  editablePlugin: UseWorkshopOptions["editablePlugin"];
+  slug: string;
+  trimmedRequest: string;
+  targetHostId: string | null;
+}): Promise<{ worktreePath: string | null; workspaceId: string | null }> {
+  const existing = input.branches?.branches.find((b) => b.slug === input.slug);
+  if (existing?.worktreePath && existing.workspaceId) {
+    return { worktreePath: existing.worktreePath, workspaceId: existing.workspaceId };
+  }
+  return prepareWorktreeForSend(
+    input.editablePlugin,
+    input.slug,
+    input.trimmedRequest,
+    input.targetHostId,
+  );
+}
 function syncBranchDisplayMeta(
   slug: string,
   meta: { title: string | null; icon: string | null },
+  workspaceId: string | null,
   syncedMeta: Map<string, string>,
-  bridge: EditableDesktopBridge | undefined,
+  editablePlugin: UseWorkshopOptions["editablePlugin"],
 ): void {
   if (!meta.title && !meta.icon) return;
   const sig = `${meta.title ?? ""}\u0000${meta.icon ?? ""}`;
   if (syncedMeta.get(slug) === sig) return;
   syncedMeta.set(slug, sig);
-  void bridge?.updateBranchMeta?.(slug, meta).catch(() => undefined);
+  void editablePlugin?.updateWipMeta(slug, meta, workspaceId).catch(() => undefined);
 }
 
 function resolveAgentDisplayMeta(agent: {
@@ -169,7 +207,13 @@ function resolveAgentDisplayMeta(agent: {
 }
 
 export function useWorkshop(options: UseWorkshopOptions = {}) {
-  const { bridge, workshopDaemon = null, branches = null, refreshDesktop } = options;
+  const {
+    bridge,
+    workshopDaemon = null,
+    branches = null,
+    editablePlugin,
+    refreshDesktop,
+  } = options;
   const managedWorkshop = Boolean(bridge?.startWorkshopDaemon);
   const hosts = useHosts();
   const [config, setConfig] = useState<EditableWorkshopConfig | null>(null);
@@ -192,10 +236,12 @@ export function useWorkshop(options: UseWorkshopOptions = {}) {
   const configRef = useRef<EditableWorkshopConfig | null>(null);
   configRef.current = config;
 
-  const effectiveHostId =
-    managedWorkshop && workshopDaemon?.serverId
-      ? workshopDaemon.serverId
-      : (config?.workshopHostId ?? null);
+  // Strictly bind managed Workshop traffic to Meta-Daemon (:6769); never fall back to Main (:6767).
+  const effectiveHostId = resolveEffectiveHostId(
+    managedWorkshop,
+    workshopDaemon,
+    config?.workshopHostId ?? null,
+  );
   const agentId = config?.workshopAgentId ?? null;
   const isConnected = useHostRuntimeIsConnected(effectiveHostId ?? "");
   const host = hosts.find((entry) => entry.serverId === effectiveHostId);
@@ -301,7 +347,8 @@ export function useWorkshop(options: UseWorkshopOptions = {}) {
           if (reply) nextReplies[slug] = reply;
           if (title) nextTitles[slug] = title;
           if (icon) nextIcons[slug] = icon;
-          syncBranchDisplayMeta(slug, { title, icon }, syncedMetaRef.current, bridge);
+          const wsId = branches?.branches.find((b) => b.slug === slug)?.workspaceId ?? null;
+          syncBranchDisplayMeta(slug, { title, icon }, wsId, syncedMetaRef.current, editablePlugin);
         }),
       );
       if (stopped) return;
@@ -327,6 +374,7 @@ export function useWorkshop(options: UseWorkshopOptions = {}) {
         if (replied.length > 0) {
           setUnreadReplySlugs((prev) => Array.from(new Set([...prev, ...replied])));
         }
+        void editablePlugin?.refreshWips().catch(() => undefined);
         void bridge?.syncNow?.().finally(() => void refreshDesktop?.());
       }
       timer = setTimeout(sample, 3000);
@@ -336,7 +384,16 @@ export function useWorkshop(options: UseWorkshopOptions = {}) {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [effectiveHostId, config?.enabled, isConnected, trackedEntries, bridge, refreshDesktop]);
+  }, [
+    effectiveHostId,
+    config?.enabled,
+    isConnected,
+    trackedEntries,
+    branches,
+    bridge,
+    editablePlugin,
+    refreshDesktop,
+  ]);
 
   const ensureManagedWorkshopReady = useCallback(async () => {
     if (!bridge?.startWorkshopDaemon) {
@@ -532,7 +589,13 @@ export function useWorkshop(options: UseWorkshopOptions = {}) {
         targetCwd = targetCwd ?? ready.repoDir;
       }
 
-      const worktreePath = await prepareWorktreeForSend(bridge, slug);
+      const { worktreePath, workspaceId } = await resolveWorktreeTarget({
+        branches,
+        editablePlugin,
+        slug,
+        trimmedRequest,
+        targetHostId,
+      });
       void refreshDesktop?.();
       const target: EditableWorkshopConfig = {
         ...config,
@@ -540,6 +603,16 @@ export function useWorkshop(options: UseWorkshopOptions = {}) {
         workshopCwd: worktreePath ? (managedRepoDir ?? targetCwd) : targetCwd,
         workshopAgentId: followUpAgentId,
         lastRequest: trimmedRequest,
+      };
+      const attachAgentMeta = (attachSlug: string, attachAgentId: string) => {
+        void editablePlugin
+          ?.updateWipMeta(
+            attachSlug,
+            { agentId: attachAgentId },
+            workspaceId,
+            targetHostId ?? undefined,
+          )
+          .catch(() => undefined);
       };
       const runtime = getHostRuntimeStore();
       const result = await sendWorkshopEdit({
@@ -549,6 +622,7 @@ export function useWorkshop(options: UseWorkshopOptions = {}) {
         slug,
         isFollowUp,
         worktreePath,
+        workspaceId,
         snapshot: branchTarget?.snapshot,
         extraReferences: branchTarget?.extraReferences,
         images: branchTarget?.images,
@@ -561,7 +635,7 @@ export function useWorkshop(options: UseWorkshopOptions = {}) {
           setConfig(next);
           setAgentStatuses((prev) => ({ ...prev, [createdSlug]: "running" }));
           await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-          void bridge?.attachBranchAgent?.(createdSlug, createdAgentId).catch(() => undefined);
+          attachAgentMeta(createdSlug, createdAgentId);
         },
       });
       if (result.kind === "sent") {
@@ -569,10 +643,11 @@ export function useWorkshop(options: UseWorkshopOptions = {}) {
         const next = recordBranchAgent(target, result.slug, result.agentId, trimmedRequest);
         setConfig(next);
         void AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => undefined);
-        void bridge?.attachBranchAgent?.(result.slug, result.agentId).catch(() => undefined);
+        attachAgentMeta(result.slug, result.agentId);
         markReplyRead(result.slug);
         prevRunningRef.current.add(result.slug);
         setAgentStatuses((prev) => ({ ...prev, [result.slug]: "running" }));
+        void editablePlugin?.refreshWips(targetHostId ?? undefined).catch(() => undefined);
         void refreshDesktop?.();
       }
       return result;

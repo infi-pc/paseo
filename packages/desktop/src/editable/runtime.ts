@@ -209,7 +209,6 @@ export class EditableDesktopRuntime {
       try {
         const res = await this.branchManager.syncAll({
           loadedChannel: this.store.getWindowChannel(win.id),
-          forceGitSync: true,
         });
         return { ok: true, updated: res.updated };
       } catch (error) {
@@ -242,84 +241,6 @@ export class EditableDesktopRuntime {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
     });
-    ipcMain.handle("paseo:editable:shipBranch", async (event, slug: unknown) => {
-      const win = this.requireWindow(event);
-      if (!this.branchManager || typeof slug !== "string") {
-        return { ok: false, error: "Invalid branch slug" };
-      }
-      const loadedChannel = this.store.getWindowChannel(win.id);
-      const result = await this.branchManager.shipBranch(slug, { loadedChannel });
-      if (!result.ok) return result;
-      if (result.shouldAutoLoad) {
-        try {
-          const currentDigest = this.store.getWindowRelease(win.id)?.releaseDigest ?? null;
-          const { release, uiChanged } = await this.branchManager.loadBranch("prod", {
-            currentLoadedDigest: currentDigest,
-          });
-          if (uiChanged) {
-            setImmediate(
-              () => void this.navigate(win, release, undefined, "prod").catch(this.options.warn),
-            );
-          } else {
-            this.store.pin(win.id, release, "prod");
-          }
-          return { ...result, autoLoaded: true };
-        } catch (error) {
-          return {
-            ...result,
-            autoLoaded: false,
-            error: error instanceof Error ? error.message : String(error),
-          };
-        }
-      }
-      return { ...result, autoLoaded: false };
-    });
-    ipcMain.handle("paseo:editable:createBranch", async (event, input: unknown) => {
-      this.requireWindow(event);
-      if (!this.branchManager || !input || typeof input !== "object") {
-        return { ok: false, error: "Invalid branch request" };
-      }
-      const record = input as { slug?: unknown; summary?: unknown; agentId?: unknown };
-      if (typeof record.slug !== "string") {
-        return { ok: false, error: "Invalid branch slug" };
-      }
-      return this.branchManager.createBranch({
-        slug: record.slug,
-        summary: typeof record.summary === "string" ? record.summary : undefined,
-        agentId: typeof record.agentId === "string" ? record.agentId : undefined,
-      });
-    });
-    ipcMain.handle(
-      "paseo:editable:attachBranchAgent",
-      async (event, slug: unknown, agentId: unknown) => {
-        this.requireWindow(event);
-        if (!this.branchManager || typeof slug !== "string" || typeof agentId !== "string") {
-          return { ok: false, error: "Invalid branch agent attachment" };
-        }
-        return this.branchManager.attachBranchAgent(slug, agentId);
-      },
-    );
-    ipcMain.handle(
-      "paseo:editable:updateBranchMeta",
-      async (event, slug: unknown, patch: unknown) => {
-        this.requireWindow(event);
-        if (
-          !this.branchManager ||
-          typeof slug !== "string" ||
-          !patch ||
-          typeof patch !== "object"
-        ) {
-          return { ok: false, error: "Invalid branch metadata update" };
-        }
-        const record = patch as { title?: unknown; icon?: unknown };
-        return this.branchManager.updateBranchMeta(slug, {
-          ...(record.title === null || typeof record.title === "string"
-            ? { title: record.title }
-            : {}),
-          ...(record.icon === null || typeof record.icon === "string" ? { icon: record.icon } : {}),
-        });
-      },
-    );
     ipcMain.handle("paseo:editable:captureScreenshot", async (event, input: unknown) => {
       const win = this.requireWindow(event);
       try {
@@ -343,32 +264,6 @@ export class EditableDesktopRuntime {
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
-    });
-    ipcMain.handle("paseo:editable:discardBranch", async (event, slug: unknown) => {
-      const win = this.requireWindow(event);
-      if (!this.branchManager || typeof slug !== "string") {
-        return { ok: false, error: "Invalid branch slug" };
-      }
-      const loadedChannel = this.store.getWindowChannel(win.id);
-      const result = await this.branchManager.discardBranch(slug);
-      if (result.ok && loadedChannel === `wip-${slug}`) {
-        try {
-          const currentDigest = this.store.getWindowRelease(win.id)?.releaseDigest ?? null;
-          const { release, uiChanged } = await this.branchManager.loadBranch("prod", {
-            currentLoadedDigest: currentDigest,
-          });
-          if (uiChanged) {
-            setImmediate(
-              () => void this.navigate(win, release, undefined, "prod").catch(this.options.warn),
-            );
-          } else {
-            this.store.pin(win.id, release, "prod");
-          }
-        } catch (error) {
-          this.options.warn(error);
-        }
-      }
-      return result;
     });
 
     this.startAutoSync();

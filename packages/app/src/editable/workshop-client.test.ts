@@ -66,8 +66,8 @@ it("builds the Workshop prompt with intent-first instructions and no query or ex
       "- Only when the user asks you to make or change something (now or in a later turn of this chat):",
       "  1. Make the edit inside that worktree.",
       "  2. Run `paseo-ed verify <slug>` to check typecheck and lint.",
-      '  3. Run `paseo-ed stage <slug> --summary "<short 1-sentence feature summary>" --upload` to commit on the WIP branch, build the signed UI and/or Daemon release(s), and publish to Cloud Shelf so the user can hot-swap them live in Paseo Dev.app. Write --summary as a clear 1-sentence description of what this feature/change does as a whole (not a verbatim copy of the user\'s raw prompt, and distinct from your turn-by-turn <paseo-meta message="..." /> update). Do NOT merge to main or run `paseo-ed ship` — the user will click Ship when ready.',
-      "- To live-inspect the running Paseo Dev.app (screenshots, DOM, React props/hooks, matched CSS, console logs, network, perf/APM, or stores), run `paseo-ed app --help`.",
+      '  3. Run `paseo-ed stage <slug> --summary "<short 1-sentence feature summary>" --upload` to commit on the WIP branch, build the signed UI and/or Daemon release(s), and publish to Cloud Shelf so the user can hot-swap them live in daily Paseo. Write --summary as a clear 1-sentence description of what this feature/change does as a whole (not a verbatim copy of the user\'s raw prompt, and distinct from your turn-by-turn <paseo-meta message="..." /> update). Do NOT merge to main or run `paseo-ed ship` — the user will click Ship when ready.',
+      "- To live-inspect the running Paseo app (screenshots, DOM, React props/hooks, matched CSS, console logs, network, perf/APM, or stores), run `paseo-ed app --help`.",
       "",
       "Locator context:",
       JSON.stringify({ ...locator, route: "/workspaces" }, null, 2),
@@ -384,5 +384,33 @@ it("sends a compact follow-up prompt when continuing an existing branch discussi
   expect(sentPrompt).not.toContain("You are the Editable Paseo Workshop assistant");
   expect(client.sendAgentMessage).toHaveBeenCalledExactlyOnceWith("saved-agent", sentPrompt, {
     images,
+  });
+});
+
+it("targets an existing Meta workspace directly when workspaceId is provided by plugins/editable", async () => {
+  const { client, input } = fixture();
+  const worktreePath = "/Users/tester/.editable-paseo/worktrees/pill-polish";
+  expect(
+    await sendWorkshopEdit({
+      ...input,
+      slug: "pill-polish",
+      isFollowUp: false,
+      worktreePath,
+      workspaceId: "ws_meta_42",
+    }),
+  ).toEqual({
+    kind: "sent",
+    agentId: "workshop-agent",
+    slug: "pill-polish",
+  });
+  expect(client.addProject).not.toHaveBeenCalled();
+  expect(client.fetchWorkspaces).not.toHaveBeenCalled();
+  expect(client.createWorkspace).not.toHaveBeenCalled();
+  expect(client.createAgent).toHaveBeenCalledExactlyOnceWith({
+    cwd: worktreePath,
+    workspaceId: "ws_meta_42",
+    modeId: "auto-review",
+    provider: "codex",
+    title: "Use a smaller label.",
   });
 });

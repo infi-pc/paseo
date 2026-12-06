@@ -31,25 +31,19 @@ import {
   getChangedFiles,
   getHeadSha,
   initDedicatedClone,
-  landWipBranch,
   listWipWorktrees,
-  refreshBaseRepoDepsIfLockfileChanged,
   removeWipWorktree,
-  runGit,
   spawnBackgroundDepsBootstrap,
   syncGitBaseBranch,
   validateSlug,
 } from "./git.js";
-import {
-  claimWarmWorktree,
-  invalidateWarmPool,
-  spawnBackgroundWarmPool,
-  warmWorktreePool,
-} from "./warm-pool.js";
+import { emitProgress } from "./progress.js";
+import { executeResumableShip } from "./ship.js";
+import { deleteShipState } from "./ship-state.js";
+import { claimWarmWorktree, spawnBackgroundWarmPool, warmWorktreePool } from "./warm-pool.js";
 import {
   buildDaemonArtifact,
   buildElectronArtifact,
-  loadExistingStagedRelease,
   publishChannelSurfaces,
   runConfidenceCheck,
   runScopedVerify,
@@ -90,6 +84,7 @@ const BOOLEAN_FLAGS = new Set([
   "force-daemon",
   "no-push",
   "skip-smoke",
+  "progress",
 ]);
 
 interface ParsedArgs {
@@ -545,6 +540,7 @@ async function handleWip(ctx: CliContext): Promise<number> {
       deleteBranch: boolFlag(ctx.flags, "delete-branch"),
     });
     await deleteBranchMetadata(ctx.paths, cleanSlug);
+    await deleteShipState(ctx.paths.home, cleanSlug);
     const { cloudShelfUrl, cloudUploadToken } = resolveCloudUploadParams(ctx.flags, config);
     await publishWipIndex({
       paths: ctx.paths,
@@ -586,12 +582,20 @@ async function handleVerify(ctx: CliContext): Promise<number> {
   const config = await readEditableConfig(ctx.paths.configPath);
   const target = ctx.positionals[1];
   if (!target) throw new Error("Usage: ed verify <slug>");
+  const progress = boolFlag(ctx.flags, "progress");
   const worktreeDir = await resolveWorktreeDir(ctx.paths, target);
+  emitProgress(progress, { step: "deps", message: "Checking worktree dependencies…", pct: 10 });
   await ensureWorktreeDepsIfManaged(ctx.paths, worktreeDir);
   const baseRef = stringFlag(ctx.flags, "base") ?? config?.baseBranch ?? "paseo-customizations";
   const changed = await getChangedFiles(worktreeDir, baseRef);
   const impact = classifyPaseoImpact(changed);
+  emitProgress(progress, { step: "verify", message: "Running scoped verification…", pct: 40 });
   const result = await runScopedVerify(worktreeDir, impact);
+  emitProgress(progress, {
+    step: "done",
+    message: result.ok ? "Verification passed." : "Verification failed.",
+    pct: 100,
+  });
   emit({ impact, ...result }, ctx.json);
   return result.ok ? 0 : 1;
 }
@@ -773,6 +777,7 @@ function summarizeStagePublish(
     ui && published
       ? {
           releaseDigest: ui.releaseDigest,
+          archivePath: ui.archivePath ?? null,
           generation: published.generation,
           channel,
           uploadedToCloud: published.uploadedToCloud,
@@ -782,6 +787,7 @@ function summarizeStagePublish(
     daemon && published
       ? {
           releaseDigest: daemon.releaseDigest,
+          archivePath: daemon.archivePath ?? null,
           generation: published.generation,
           channel,
           uploadedToCloud: published.uploadedToCloud,
@@ -875,13 +881,12 @@ async function recordStageSuccess(input: {
   wipSha: string;
   impact: ReturnType<typeof classifyPaseoImpact>;
   existingMeta: LocalBranchMetadata | null;
-  electronPublish: { releaseDigest: string } | null;
-  daemonPublish: { releaseDigest: string } | null;
+  electronPublish: { releaseDigest: string; archivePath?: string | null } | null;
+  daemonPublish: { releaseDigest: string; archivePath?: string | null } | null;
   published: { generation: number; uploadedToCloud: boolean } | null;
 }): Promise<void> {
-  await writeBranchMetadata(
-    input.paths,
-    buildStageBranchMetadata({
+  await writeBranchMetadata(input.paths, {
+    ...buildStageBranchMetadata({
       slug: input.slug,
       channel: input.channel,
       title: input.title,
@@ -897,7 +902,9 @@ async function recordStageSuccess(input: {
       uploadedToCloud: input.published?.uploadedToCloud ?? false,
       error: null,
     }),
-  );
+    electronArchivePath: input.electronPublish?.archivePath ?? null,
+    daemonArchivePath: input.daemonPublish?.archivePath ?? null,
+  });
 }
 
 async function handleStage(ctx: CliContext): Promise<number> {
@@ -911,6 +918,7 @@ async function handleStage(ctx: CliContext): Promise<number> {
   const config = await readEditableConfig(ctx.paths.configPath);
   if (!config) throw new Error("Run `paseo-ed init` first.");
 
+  const progress = boolFlag(ctx.flags, "progress");
   const slug = validateSlug(target);
   const worktreeDir = await resolveWorktreeDir(ctx.paths, slug);
   const channel = wipChannelName(slug);
@@ -918,6 +926,7 @@ async function handleStage(ctx: CliContext): Promise<number> {
   const title = resolveOptionalLabel(ctx.flags, "title", 120, existingMeta?.title);
   const icon = resolveOptionalLabel(ctx.flags, "icon", 32, existingMeta?.icon);
 
+  emitProgress(progress, { step: "commit", message: "Snapshotting WIP worktree…", pct: 10, slug });
   const { headSha: wipSha } = await commitWorktreeIfDirty(worktreeDir, summary);
   const changed = await getChangedFiles(worktreeDir, config.baseBranch);
   const impact = classifyPaseoImpact(changed);
@@ -936,6 +945,12 @@ async function handleStage(ctx: CliContext): Promise<number> {
   }
 
   if (!skipVerify) {
+    emitProgress(progress, {
+      step: "verify",
+      message: "Running scoped verification…",
+      pct: 30,
+      slug,
+    });
     const verified = await runScopedVerify(worktreeDir, impact);
     if (!verified.ok) {
       await recordStageFailure({
@@ -955,6 +970,12 @@ async function handleStage(ctx: CliContext): Promise<number> {
   }
 
   const { cloudShelfUrl, cloudUploadToken } = resolveCloudUploadParams(ctx.flags, config);
+  emitProgress(progress, {
+    step: "build",
+    message: "Building and signing staged release(s)…",
+    pct: 60,
+    slug,
+  });
   const stagedSurfaces = await stageSurfacesForBranch({
     paths: ctx.paths,
     config,
@@ -969,6 +990,12 @@ async function handleStage(ctx: CliContext): Promise<number> {
     cloudUploadToken,
   });
 
+  emitProgress(progress, {
+    step: "publish",
+    message: "Publishing WIP channel pointer…",
+    pct: 85,
+    slug,
+  });
   const published =
     stagedSurfaces.length > 0
       ? await publishChannelSurfaces({
@@ -1009,6 +1036,7 @@ async function handleStage(ctx: CliContext): Promise<number> {
     cloudUploadToken,
   });
 
+  emitProgress(progress, { step: "done", message: "Staged release ready.", pct: 100, slug });
   emit(
     {
       ok: true,
@@ -1025,235 +1053,6 @@ async function handleStage(ctx: CliContext): Promise<number> {
   return 0;
 }
 
-async function prepareShipSurface(input: {
-  paths: EditableHomePaths;
-  surface: "electron-web" | "daemon";
-  worktreeDir: string;
-  landedSha: string;
-  fastForwarded: boolean;
-  existingMeta: LocalBranchMetadata | null;
-  summary: string;
-  runtimeVersion: string;
-  skipExport: boolean;
-  cloudShelfUrl: string | null;
-  cloudUploadToken: string | null;
-  ensureDepsOnce: () => Promise<void>;
-}): Promise<{ staged: StagedSurfaceRelease; reused: boolean }> {
-  const existingDigest =
-    input.surface === "daemon"
-      ? input.existingMeta?.daemonReleaseDigest
-      : input.existingMeta?.releaseDigest;
-  const canReuse =
-    input.fastForwarded &&
-    Boolean(existingDigest) &&
-    input.existingMeta?.sourceSha === input.landedSha;
-  if (canReuse && existingDigest) {
-    const staged = await loadExistingStagedRelease({
-      paths: input.paths,
-      surface: input.surface,
-      releaseDigest: existingDigest,
-      expectedSourceSha: input.landedSha,
-      summary: input.summary,
-      expectedRuntimeVersion: input.runtimeVersion,
-      cloudShelfUrl: input.cloudShelfUrl,
-      cloudUploadToken: input.cloudUploadToken,
-      alreadyUploadedToCloud: input.existingMeta?.uploadedToCloud,
-    });
-    return { staged, reused: true };
-  }
-  await input.ensureDepsOnce();
-  const staged = await buildAndStageSurface({
-    paths: input.paths,
-    surface: input.surface,
-    worktreeDir: input.worktreeDir,
-    sourceSha: input.landedSha,
-    summary: input.summary,
-    stagingPrefix:
-      input.surface === "daemon"
-        ? `daemon-${input.landedSha.slice(0, 12)}`
-        : input.landedSha.slice(0, 12),
-    runtimeVersion: input.runtimeVersion,
-    skipExport: input.skipExport,
-    cloudShelfUrl: input.cloudShelfUrl,
-    cloudUploadToken: input.cloudUploadToken,
-  });
-  return { staged, reused: false };
-}
-
-async function verifyBeforeShip(input: {
-  paths: EditableHomePaths;
-  slug: string | null;
-  worktreeDir: string;
-  existingMeta: LocalBranchMetadata | null;
-  impact: ReturnType<typeof classifyPaseoImpact>;
-  skipVerify: boolean;
-}) {
-  if (input.skipVerify) return { ok: true as const };
-  const headBeforeLand = await getHeadSha(input.worktreeDir);
-  const isDirtyBeforeLand = (await runGit(["status", "--porcelain"], input.worktreeDir)).length > 0;
-  const alreadyVerified =
-    !isDirtyBeforeLand &&
-    input.existingMeta?.status === "ready" &&
-    input.existingMeta.sourceSha === headBeforeLand;
-  if (alreadyVerified) return { ok: true as const };
-  if (input.slug) {
-    await ensureWorktreeDependencies({
-      repoDir: input.paths.repoDir,
-      worktreeDir: input.worktreeDir,
-      editableHome: input.paths.home,
-      slug: input.slug,
-    });
-  }
-  return runScopedVerify(input.worktreeDir, input.impact);
-}
-
-async function cleanupAfterShip(input: {
-  paths: EditableHomePaths;
-  slug: string | null;
-  keepWorktree: boolean;
-  landedSha: string;
-  changedFiles: string[];
-  cloudShelfUrl: string | null;
-  cloudUploadToken: string | null;
-}): Promise<boolean> {
-  let cleanedWorktree = false;
-  if (input.slug && !input.keepWorktree) {
-    await cancelWorktreeDepsBootstrap(input.paths.home, input.slug);
-    await removeWipWorktree({
-      repoDir: input.paths.repoDir,
-      worktreesDir: input.paths.worktreesDir,
-      slug: input.slug,
-      deleteBranch: true,
-    }).catch(() => undefined);
-    await deleteBranchMetadata(input.paths, input.slug);
-    await publishWipIndex({
-      paths: input.paths,
-      cloudShelfUrl: input.cloudShelfUrl,
-      cloudUploadToken: input.cloudUploadToken,
-    }).catch(() => undefined);
-    cleanedWorktree = true;
-  }
-
-  const baseDepsRefreshed = await refreshBaseRepoDepsIfLockfileChanged({
-    repoDir: input.paths.repoDir,
-    landedSha: input.landedSha,
-    changedFiles: input.changedFiles,
-  }).catch(() => false);
-  if (baseDepsRefreshed) {
-    await invalidateWarmPool(input.paths.home, input.paths.repoDir).catch(() => undefined);
-  }
-  void spawnBackgroundWarmPool({
-    editableHome: input.paths.home,
-    cliEntrypoint: fileURLToPath(import.meta.url),
-  }).catch(() => undefined);
-  return cleanedWorktree;
-}
-
-async function publishShipSurfaces(input: {
-  paths: EditableHomePaths;
-  config: EditableConfig;
-  slug: string | null;
-  worktreeDir: string;
-  landedSha: string;
-  fastForwarded: boolean;
-  existingMeta: LocalBranchMetadata | null;
-  summary: string;
-  wantsElectron: boolean;
-  wantsDaemon: boolean;
-  skipExport: boolean;
-  cloudShelfUrl: string | null;
-  cloudUploadToken: string | null;
-}) {
-  let ensuredDeps = false;
-  const ensureDepsOnce = async () => {
-    if (ensuredDeps || input.skipExport || !input.slug) return;
-    await ensureWorktreeDependencies({
-      repoDir: input.paths.repoDir,
-      worktreeDir: input.worktreeDir,
-      editableHome: input.paths.home,
-      slug: input.slug,
-    });
-    ensuredDeps = true;
-  };
-
-  const surfacesToPublish: StagedSurfaceRelease[] = [];
-  let reusedElectron = false;
-  let reusedDaemon = false;
-  if (input.wantsElectron) {
-    const res = await prepareShipSurface({
-      paths: input.paths,
-      surface: "electron-web",
-      worktreeDir: input.worktreeDir,
-      landedSha: input.landedSha,
-      fastForwarded: input.fastForwarded,
-      existingMeta: input.existingMeta,
-      summary: input.summary,
-      runtimeVersion: input.config.desktopRuntimeVersion,
-      skipExport: input.skipExport,
-      cloudShelfUrl: input.cloudShelfUrl,
-      cloudUploadToken: input.cloudUploadToken,
-      ensureDepsOnce,
-    });
-    surfacesToPublish.push(res.staged);
-    reusedElectron = res.reused;
-  }
-  if (input.wantsDaemon) {
-    const res = await prepareShipSurface({
-      paths: input.paths,
-      surface: "daemon",
-      worktreeDir: input.worktreeDir,
-      landedSha: input.landedSha,
-      fastForwarded: input.fastForwarded,
-      existingMeta: input.existingMeta,
-      summary: input.summary,
-      runtimeVersion: input.config.daemonRuntimeVersion ?? DAEMON_RUNTIME_VERSION,
-      skipExport: input.skipExport,
-      cloudShelfUrl: input.cloudShelfUrl,
-      cloudUploadToken: input.cloudUploadToken,
-      ensureDepsOnce,
-    });
-    surfacesToPublish.push(res.staged);
-    reusedDaemon = res.reused;
-  }
-
-  const published =
-    surfacesToPublish.length > 0
-      ? await publishChannelSurfaces({
-          paths: input.paths,
-          channel: input.config.channel,
-          defaultChannel: input.config.channel,
-          surfaces: surfacesToPublish,
-          preserveExistingSurfaces: true,
-          updateDeviceState: true,
-          cloudShelfUrl: input.cloudShelfUrl,
-          cloudUploadToken: input.cloudUploadToken,
-        })
-      : null;
-
-  const ui = surfacesToPublish.find((s) => s.surface === "electron-web");
-  const daemon = surfacesToPublish.find((s) => s.surface === "daemon");
-  return {
-    electronPublish:
-      ui && published
-        ? {
-            releaseDigest: ui.releaseDigest,
-            generation: published.generation,
-            uploadedToCloud: published.uploadedToCloud,
-            reusedStagedRelease: reusedElectron,
-          }
-        : null,
-    daemonPublish:
-      daemon && published
-        ? {
-            releaseDigest: daemon.releaseDigest,
-            generation: published.generation,
-            uploadedToCloud: published.uploadedToCloud,
-            reusedStagedRelease: reusedDaemon,
-          }
-        : null,
-  };
-}
-
 async function handleShip(ctx: CliContext): Promise<number> {
   const target = ctx.positionals[1];
   if (!target) {
@@ -1264,80 +1063,34 @@ async function handleShip(ctx: CliContext): Promise<number> {
 
   const slug = !target.includes("/") && !target.startsWith(".") ? validateSlug(target) : null;
   const worktreeDir = await resolveWorktreeDir(ctx.paths, target);
-  const existingMeta = slug ? await readBranchMetadata(ctx.paths, slug) : null;
-  const summary =
-    stringFlag(ctx.flags, "summary") ?? existingMeta?.summary ?? `Editable change ${target}`;
+  const wantsUpload = boolFlag(ctx.flags, "upload");
+  const cloudShelfUrl = config.cloudShelfUrl ?? null;
+  const cloudUploadToken = wantsUpload ? (process.env.EDITABLE_CLOUD_UPLOAD_TOKEN ?? null) : null;
 
-  const changed = await getChangedFiles(worktreeDir, config.baseBranch);
-  const impact = classifyPaseoImpact(changed);
-  const verified = await verifyBeforeShip({
-    paths: ctx.paths,
-    slug,
-    worktreeDir,
-    existingMeta,
-    impact,
-    skipVerify: boolFlag(ctx.flags, "skip-verify"),
-  });
-  if (!verified.ok) {
-    emit({ ok: false, stage: "verify", impact, checks: verified.checks }, ctx.json);
-    return 1;
-  }
-
-  const explicitPush = boolFlag(ctx.flags, "push");
-  const softPush = !explicitPush && config.autoPush === true && !boolFlag(ctx.flags, "no-push");
-  const landed = await landWipBranch({
-    repoDir: ctx.paths.repoDir,
-    worktreeDir,
-    baseBranch: config.baseBranch,
-    summary,
-    push: explicitPush,
-    softPush,
-  });
-
-  const { cloudShelfUrl, cloudUploadToken } = resolveCloudUploadParams(ctx.flags, config);
-  const { electronPublish, daemonPublish } = await publishShipSurfaces({
+  const outcome = await executeResumableShip({
     paths: ctx.paths,
     config,
     slug,
+    target,
     worktreeDir,
-    landedSha: landed.landedSha,
-    fastForwarded: landed.fastForwarded,
-    existingMeta,
-    summary,
-    wantsElectron: impact.canPublishElectronRenderer || boolFlag(ctx.flags, "force-electron"),
-    wantsDaemon: impact.canPublishDaemon || boolFlag(ctx.flags, "force-daemon"),
-    skipExport: boolFlag(ctx.flags, "skip-export"),
+    summaryFlag: stringFlag(ctx.flags, "summary"),
+    explicitPush: boolFlag(ctx.flags, "push"),
+    noPush: boolFlag(ctx.flags, "no-push"),
+    wantsUpload,
     cloudShelfUrl,
     cloudUploadToken,
-  });
-  const cleanedWorktree = await cleanupAfterShip({
-    paths: ctx.paths,
-    slug,
     keepWorktree: boolFlag(ctx.flags, "keep-worktree"),
-    landedSha: landed.landedSha,
-    changedFiles: changed,
-    cloudShelfUrl,
-    cloudUploadToken,
+    skipVerify: boolFlag(ctx.flags, "skip-verify"),
+    skipExport: boolFlag(ctx.flags, "skip-export"),
+    forceElectron: boolFlag(ctx.flags, "force-electron"),
+    forceDaemon: boolFlag(ctx.flags, "force-daemon"),
+    expectSha: stringFlag(ctx.flags, "expect-sha"),
+    expectUiDigest: stringFlag(ctx.flags, "expect-ui-digest"),
+    expectDaemonDigest: stringFlag(ctx.flags, "expect-daemon-digest"),
+    progress: boolFlag(ctx.flags, "progress"),
   });
-
-  emit(
-    {
-      ok: true,
-      landedSha: landed.landedSha,
-      fastForwarded: landed.fastForwarded,
-      pushed: landed.pushed,
-      pushWarning: landed.pushWarning ?? null,
-      cleanedWorktree,
-      impact,
-      electronPublish,
-      daemonPublish,
-      nextAction: impact.requiresNativeRebuild
-        ? "Desktop/native files changed: rebuild Paseo.app before expecting hot-swap delivery."
-        : null,
-    },
-    ctx.json,
-  );
-  return 0;
+  emit(outcome.payload, ctx.json);
+  return outcome.exitCode;
 }
 
 async function handleGitSync(ctx: CliContext): Promise<number> {

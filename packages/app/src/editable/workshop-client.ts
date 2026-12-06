@@ -116,8 +116,8 @@ function buildIntentGuidelines(slugPlaceholder: string): string[] {
     "- Only when the user asks you to make or change something (now or in a later turn of this chat):",
     `  1. Make the edit inside that worktree.`,
     `  2. Run \`paseo-ed verify ${slugPlaceholder}\` to check typecheck and lint.`,
-    `  3. Run \`paseo-ed stage ${slugPlaceholder} --summary "<short 1-sentence feature summary>" --upload\` to commit on the WIP branch, build the signed UI and/or Daemon release(s), and publish to Cloud Shelf so the user can hot-swap them live in Paseo Dev.app. Write --summary as a clear 1-sentence description of what this feature/change does as a whole (not a verbatim copy of the user's raw prompt, and distinct from your turn-by-turn <paseo-meta message="..." /> update). Do NOT merge to main or run \`paseo-ed ship\` — the user will click Ship when ready.`,
-    "- To live-inspect the running Paseo Dev.app (screenshots, DOM, React props/hooks, matched CSS, console logs, network, perf/APM, or stores), run `paseo-ed app --help`.",
+    `  3. Run \`paseo-ed stage ${slugPlaceholder} --summary "<short 1-sentence feature summary>" --upload\` to commit on the WIP branch, build the signed UI and/or Daemon release(s), and publish to Cloud Shelf so the user can hot-swap them live in daily Paseo. Write --summary as a clear 1-sentence description of what this feature/change does as a whole (not a verbatim copy of the user's raw prompt, and distinct from your turn-by-turn <paseo-meta message="..." /> update). Do NOT merge to main or run \`paseo-ed ship\` — the user will click Ship when ready.`,
+    "- To live-inspect the running Paseo app (screenshots, DOM, React props/hooks, matched CSS, console logs, network, perf/APM, or stores), run `paseo-ed app --help`.",
   ];
 }
 
@@ -269,6 +269,7 @@ async function ensureWorkshopAgent(input: {
   request: string;
   isFollowUp?: boolean;
   worktreePath?: string;
+  workspaceId?: string;
   rememberAgent: (agentId: string, slug: string) => Promise<void>;
 }): Promise<{ kind: "ready"; agentId: string; reused: boolean } | { kind: "no-provider" }> {
   let agentId = input.isFollowUp !== false ? input.target.workshopAgentId : null;
@@ -286,15 +287,17 @@ async function ensureWorkshopAgent(input: {
   const provider = available.find((entry) => entry.provider === "codex") ?? available[0];
   if (!provider) return { kind: "no-provider" };
 
-  const repoPath = await resolveWorkshopCwd(
-    input.client,
-    input.target.workshopCwd ?? DEFAULT_WORKSHOP_CWD,
-  );
+  const repoPath =
+    input.workspaceId && input.worktreePath
+      ? input.worktreePath
+      : await resolveWorkshopCwd(input.client, input.target.workshopCwd ?? DEFAULT_WORKSHOP_CWD);
   const cwd = input.worktreePath ?? repoPath;
   const modeId = await resolveWorkshopModeId(input.client, provider.provider, cwd);
-  const workspaceId = input.worktreePath
-    ? await ensureWorkshopBranchWorkspace(input.client, repoPath, input.worktreePath)
-    : undefined;
+  const workspaceId =
+    input.workspaceId ??
+    (input.worktreePath
+      ? await ensureWorkshopBranchWorkspace(input.client, repoPath, input.worktreePath)
+      : undefined);
   // Seed a clean provisional title from the user's request so sendAgentMessage does not
   // derive a provisional title from the Workshop system preamble, then switch to automatic
   // naming so <paseo-meta title="..." icon="..." /> names the chat on turn 1.
@@ -318,6 +321,7 @@ export async function sendWorkshopEdit(input: {
   slug?: string;
   isFollowUp?: boolean;
   worktreePath?: string | null;
+  workspaceId?: string | null;
   snapshot?: EditableElementSnapshot | null;
   extraReferences?: ReadonlyArray<Pick<EditableReferencedElement, "locator" | "snapshot">>;
   images?: EditableScreenshotAttachment[];
@@ -331,6 +335,7 @@ export async function sendWorkshopEdit(input: {
 
   const slug = input.slug ?? slugifyEditRequest(input.request);
   const worktreePath = input.worktreePath?.trim() || undefined;
+  const workspaceId = input.workspaceId?.trim() || undefined;
   const resolved = await ensureWorkshopAgent({
     client,
     target: input.target,
@@ -338,6 +343,7 @@ export async function sendWorkshopEdit(input: {
     request: input.request,
     isFollowUp: input.isFollowUp,
     worktreePath,
+    workspaceId,
     rememberAgent: input.rememberAgent,
   });
   if (resolved.kind !== "ready") return resolved;

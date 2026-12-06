@@ -1,7 +1,9 @@
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { writeJsonAtomic } from "@getpaseo/editable-core";
 import { cloneDirectoryCow } from "./clonefile.js";
 
 const execFileAsync = promisify(execFile);
@@ -167,6 +169,38 @@ export async function refreshBaseRepoDepsIfLockfileChanged(options: {
   return true;
 }
 
+const COW_DEPS_MARKER_FILENAME = ".paseo-cow-deps.json";
+
+async function sha256FileIfExists(filePath: string): Promise<string | null> {
+  try {
+    const bytes = await fs.readFile(filePath);
+    return createHash("sha256").update(bytes).digest("hex");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Writes a lockfile-stamped marker inside `<worktreeDir>/node_modules/` when the
+ * cloned dependencies match `<worktreeDir>/package-lock.json`, allowing Paseo's
+ * `paseo.json` `worktree.setup` to skip an accidental 60s `npm ci`.
+ */
+async function stampWorktreeCowDepsMarker(repoDir: string, worktreeDir: string): Promise<boolean> {
+  const [repoLockSha, wtLockSha] = await Promise.all([
+    sha256FileIfExists(path.join(repoDir, "package-lock.json")),
+    sha256FileIfExists(path.join(worktreeDir, "package-lock.json")),
+  ]);
+  if (!repoLockSha || !wtLockSha || repoLockSha !== wtLockSha) return false;
+  const nmDir = path.join(worktreeDir, "node_modules");
+  if (!(await pathExists(nmDir))) return false;
+  await writeJsonAtomic(path.join(nmDir, COW_DEPS_MARKER_FILENAME), {
+    schemaVersion: 1,
+    lockfileSha256: wtLockSha,
+    hydratedAt: new Date().toISOString(),
+  });
+  return true;
+}
+
 /**
  * Copy-on-write clones `node_modules` and built workspace `dist` directories (except
  * `packages/app/dist`) from the dedicated repo clone into a fresh WIP worktree so
@@ -201,6 +235,7 @@ export async function bootstrapWorktreeDependencies(
     );
   }
   await Promise.all(tasks);
+  await stampWorktreeCowDepsMarker(repoDir, worktreeDir).catch(() => undefined);
   return true;
 }
 
@@ -529,73 +564,112 @@ export async function getBranchAheadBehind(
   };
 }
 
+export async function isAncestor(
+  repoDir: string,
+  ancestorRef: string,
+  descendantRef: string,
+): Promise<boolean> {
+  return runGit(["merge-base", "--is-ancestor", ancestorRef, descendantRef], repoDir)
+    .then(() => true)
+    .catch(() => false);
+}
+
 /**
- * Lands a clean commit from a WIP worktree onto `baseBranch` inside a short-lived
- * detached landing worktree. Never touches ~/www/paseo and never force-pushes.
- * When `main` has diverged, merges cleanly and updates `worktreeDir` to the merged
- * commit so subsequent rebuilds reflect the combined tree.
+ * Fetches `origin/<baseBranch>` (soft — tolerates offline) and fast-forwards the
+ * local `baseBranch` ref if it is strictly behind `origin/<baseBranch>`, then
+ * returns the authoritative `baseSha`.
  */
-export async function landWipBranch(options: {
-  repoDir: string;
+export async function resolveSyncedBaseSha(
+  repoDir: string,
+  baseBranch: string,
+): Promise<{ baseSha: string }> {
+  await runGit(["fetch", "origin", baseBranch], repoDir).catch(() => undefined);
+  const targetRef = await resolveBaseTarget(repoDir, baseBranch);
+  const baseSha = await runGit(["rev-parse", targetRef], repoDir);
+  const localRef = `refs/heads/${baseBranch}`;
+  const localSha = await runGit(["rev-parse", localRef], repoDir).catch(() => null);
+  if (!localSha) {
+    await runGit(["update-ref", localRef, baseSha], repoDir);
+  } else if (localSha !== baseSha && (await isAncestor(repoDir, localSha, baseSha))) {
+    await runGit(["update-ref", localRef, baseSha, localSha], repoDir);
+  }
+  return { baseSha };
+}
+
+/**
+ * Merges the WIP branch onto `baseSha` inside `worktreeDir` while preserving
+ * first-parent history (`parent 1 = baseSha`, `parent 2 = wipSha`), so the exact
+ * combined commit can be verified BEFORE advancing `baseBranch` and `git revert -m 1`
+ * always reverts the WIP change. Aborts and restores the WIP branch cleanly on conflict.
+ */
+export async function mergeBaseIntoWip(options: {
   worktreeDir: string;
+  baseSha: string;
   baseBranch: string;
   summary: string;
-  push: boolean;
-  softPush?: boolean;
-}): Promise<{
-  landedSha: string;
-  wipSha: string;
-  fastForwarded: boolean;
-  pushed: boolean;
-  pushWarning?: string | null;
-}> {
-  const { headSha: wipSha } = await commitWorktreeIfDirty(options.worktreeDir, options.summary);
-  const landingDir = await fs.mkdtemp(path.join(path.dirname(options.repoDir), ".land-"));
-
+}): Promise<{ mergedSha: string }> {
+  const wipBranch = await runGit(["symbolic-ref", "--short", "HEAD"], options.worktreeDir).catch(
+    () => null,
+  );
+  const wipSha = await runGit(["rev-parse", "HEAD"], options.worktreeDir);
   try {
-    await runGit(["fetch", "origin", options.baseBranch], options.repoDir).catch(() => undefined);
-    const baseTarget = await resolveBaseTarget(options.repoDir, options.baseBranch);
-
-    await runGit(["worktree", "add", "--detach", landingDir, baseTarget], options.repoDir);
-    // Merge WIP branch cleanly (fast-forward if linear, standard merge commit if diverged)
+    await runGit(["checkout", "--detach", options.baseSha], options.worktreeDir);
     await runGit(
       ["merge", "--no-edit", "-m", `Merge editable change: ${options.summary}`, wipSha],
-      landingDir,
+      options.worktreeDir,
     );
-    const landedSha = await runGit(["rev-parse", "HEAD"], landingDir);
-    const fastForwarded = landedSha === wipSha;
-
-    // Advance local baseBranch pointer cleanly
-    await runGit(["branch", "-f", options.baseBranch, landedSha], options.repoDir);
-
-    // If a non-fast-forward merge occurred, bring the WIP worktree onto the merged commit
-    // so building from worktreeDir (which already has bootstrapped deps) builds the combined tree.
-    if (!fastForwarded) {
-      await runGit(["merge", "--ff-only", landedSha], options.worktreeDir).catch(async () => {
-        await runGit(["reset", "--hard", landedSha], options.worktreeDir);
-      });
+    const mergedSha = await runGit(["rev-parse", "HEAD"], options.worktreeDir);
+    if (wipBranch) {
+      await runGit(["checkout", "-B", wipBranch, mergedSha], options.worktreeDir);
     }
-
-    let pushed = false;
-    let pushWarning: string | null = null;
-    if (options.push || options.softPush) {
-      try {
-        await runGit(
-          ["push", "origin", `${landedSha}:refs/heads/${options.baseBranch}`],
-          options.repoDir,
-        );
-        pushed = true;
-      } catch (err) {
-        if (options.push) throw err;
-        pushWarning = err instanceof Error ? err.message : String(err);
-      }
+    return { mergedSha };
+  } catch (err) {
+    await runGit(["merge", "--abort"], options.worktreeDir).catch(() => undefined);
+    if (wipBranch) {
+      await runGit(["checkout", wipBranch], options.worktreeDir).catch(() => undefined);
+    } else {
+      await runGit(["checkout", "--detach", wipSha], options.worktreeDir).catch(() => undefined);
     }
-    return { landedSha, wipSha, fastForwarded, pushed, ...(pushWarning ? { pushWarning } : {}) };
-  } finally {
-    await runGit(["worktree", "remove", "--force", landingDir], options.repoDir).catch(() =>
-      fs.rm(landingDir, { recursive: true, force: true }),
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `Merge conflict updating WIP branch with ${options.baseBranch}; resolve in the worktree and re-stage before shipping (${detail})`,
+      { cause: err },
     );
   }
+}
+
+/**
+ * Atomically fast-forwards `refs/heads/<baseBranch>` from `expectedBaseSha` to
+ * `targetSha` using Compare-And-Swap (`git update-ref <ref> <new> <old>`).
+ * Refuses non-fast-forward moves.
+ */
+export async function fastForwardBaseBranchCas(options: {
+  repoDir: string;
+  baseBranch: string;
+  expectedBaseSha: string;
+  targetSha: string;
+}): Promise<void> {
+  const canFf = await isAncestor(options.repoDir, options.expectedBaseSha, options.targetSha);
+  if (!canFf) {
+    throw new Error(
+      `Refusing non-fast-forward update of ${options.baseBranch} (${options.expectedBaseSha.slice(0, 8)} -> ${options.targetSha.slice(0, 8)})`,
+    );
+  }
+  await runGit(
+    ["update-ref", `refs/heads/${options.baseBranch}`, options.targetSha, options.expectedBaseSha],
+    options.repoDir,
+  );
+}
+
+export async function pushLandedSha(options: {
+  repoDir: string;
+  baseBranch: string;
+  landedSha: string;
+}): Promise<void> {
+  await runGit(
+    ["push", "origin", `${options.landedSha}:refs/heads/${options.baseBranch}`],
+    options.repoDir,
+  );
 }
 
 interface GitSyncResult {

@@ -132,6 +132,7 @@ describe("EditableWorkshopDaemonManager", () => {
       readCredential,
       createInvocation: (env) => ({ command: "node", args: ["daemon.js"], env }),
       cliShimPath: () => "/tmp/paseo-shim",
+      editableCliShimPath: () => "/Applications/Paseo.app/Contents/Resources/bin/paseo-ed",
     });
 
     expect(await manager.getStatus()).toMatchObject({
@@ -160,6 +161,9 @@ describe("EditableWorkshopDaemonManager", () => {
     expect(launchArgs.env.PASEO_HOME).toBe(workshopHome);
     expect(launchArgs.env.PASEO_LISTEN).toBe("127.0.0.1:6769");
     expect(launchArgs.env.EDITABLE_PASEO_HOME).toBe(configHome);
+    expect(launchArgs.env.PASEO_ED_CLI).toBe(
+      "/Applications/Paseo.app/Contents/Resources/bin/paseo-ed",
+    );
     expect(launchArgs.env.PATH).toContain(path.join(userHome, ".local", "bin"));
 
     const configWritten = JSON.parse(readFileSync(path.join(workshopHome, "config.json"), "utf8"));

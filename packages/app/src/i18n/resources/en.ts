@@ -27,10 +27,13 @@ export const en = {
     loadBranch: "Load",
     loadedBadge: "Loaded",
     shipBranch: "Ship",
+    retryShip: "Retry Ship",
     updateToMain: "Update to main",
     shippingBranch: "Shipping…",
     updatingBranch: "Updating…",
+    shipPausedBadge: "Ship paused",
     discardBranch: "Discard",
+    tryOnDailyPaseo: "Try on daily Paseo",
     workingBadge: "Working…",
     noChangesBadge: "No changes",
     draftBadge: "Draft",
@@ -43,22 +46,22 @@ export const en = {
     serviceDaemon: "Daemon",
     serviceDesktop: "Desktop",
     serviceIos: "iOS",
-    tooltipServiceUi: "UI renderer change — hot-reloads this window in under a second.",
+    tooltipServiceUi:
+      "UI renderer change — Try on daily Paseo (hot-reloads this window in under a second).",
     tooltipServiceDaemonReady:
-      "Daemon/server change staged — loading hot-swaps the local dev daemon (:6770) while keeping terminals alive.",
+      "Daemon/server change staged — Try on daily Paseo (hot-swaps your local Paseo daemon while keeping terminals alive).",
     tooltipServiceDaemonUnstaged:
       "Changes Paseo server/daemon code — re-stage to build a hot-swappable daemon release, or Ship to merge to main.",
     tooltipServiceDesktop:
-      "Electron shell or dependency change — requires rebuilding and reopening Paseo Dev.app (cannot hot-swap).",
+      "Electron shell or dependency change — requires rebuilding and reopening Paseo.app (cannot hot-swap).",
     tooltipServiceIos: "Native iOS change — requires a native/TestFlight rebuild.",
     tooltipDaemonRestartWarn:
-      "Will restart the running dev daemon (:{{port}}) (~1–2s). Open terminals stay alive.",
+      "Try on daily Paseo: restarts the running Paseo daemon (:{{port}}) (~1–2s). Open terminals stay alive.",
     tooltipLoaded: "Currently running in this window.",
-    tooltipReadyUi: "Verified UI build — ready to Load in this window or Ship to main.",
-    tooltipReadyDaemonHotSwap:
-      "Verified Daemon build — ready to Load onto the local dev daemon (:6770) or Ship to main.",
+    tooltipReadyUi: "Verified UI build — Try on daily Paseo (Load) or Ship to main.",
+    tooltipReadyDaemonHotSwap: "Verified Daemon build — Try on daily Paseo (Load) or Ship to main.",
     tooltipReadyUiAndDaemon:
-      "Verified UI and Daemon builds — Load applies both together, or Ship to main.",
+      "Verified UI and Daemon builds — Try on daily Paseo (Load) or Ship to main.",
     tooltipReadyDaemonOnly:
       "Verified server/daemon change — re-stage for a hot-swappable daemon build, or Ship to main.",
     tooltipDraft:
@@ -72,9 +75,9 @@ export const en = {
     tooltipBehindMain:
       "Main has newer commits since this branch started. Merging will combine with main first.",
     tooltipDaemonOnly:
-      "Changes Paseo server/daemon code — load hot-swaps the dev daemon (:6770) once staged, or Ship to main.",
+      "Changes Paseo server/daemon code — Try on daily Paseo once staged, or Ship to main.",
     tooltipDaemonWithUi:
-      "Changes both UI and daemon code — Load applies both together and restarts the dev daemon (:6770).",
+      "Changes both UI and daemon code — Try on daily Paseo applies both together and restarts the daemon.",
     tooltipShipFast: "Fast-forward directly to main using the staged build(s).",
     tooltipShipFastDaemon:
       "Fast-forward this verified daemon change directly into main without rebuilding.",
@@ -82,6 +85,8 @@ export const en = {
       "Updates with latest main, rebuilds impacted services in the background, and notifies you to Reload main when ready.",
     tooltipShipUpdateDaemon:
       "Updates with latest main, rebuilds the daemon in the background, and notifies you to Reload main when ready.",
+    tooltipRetryShip:
+      "Resume shipping this landed commit — retries git push and Cloud Shelf publish idempotently.",
     branchesLabel: "Branches",
     fallbackUi: "Fallback",
     targetOn: "On:",
@@ -119,6 +124,8 @@ export const en = {
     nothingInProgress: "Nothing in progress.",
     openWorkshopChat: "Open Workshop chat",
     startWorkshop: "Start Workshop",
+    restartWorkshop: "Restart Workshop",
+    workshopOfflineBanner: "Workshop offline — WIP management unavailable",
     workshopStarting: "Starting Workshop…",
     workshopConnected: "Running · Connected",
     workshopConnecting: "Running · Connecting…",

@@ -91,7 +91,7 @@ export function formatDaemonRestartWarning(
   t: (key: string) => string,
   daemonListen?: string | null,
 ): string {
-  const port = daemonListen?.split(":").at(-1) || "6770";
+  const port = daemonListen?.split(":").at(-1) || "6767";
   return t("editable.tooltipDaemonRestartWarn").replace("{{port}}", port);
 }
 
@@ -170,27 +170,33 @@ export function EditableShipButton({
   canFastForward,
   hasUiBuild,
   hasDaemonBuild = false,
+  isRetry = false,
   disabled,
   onPress,
 }: {
   canFastForward: boolean;
   hasUiBuild: boolean;
   hasDaemonBuild?: boolean;
+  isRetry?: boolean;
   disabled: boolean;
   onPress: () => void;
 }) {
   const { t } = useTranslation();
-  const tooltip = resolveShipTooltip(canFastForward, hasUiBuild, hasDaemonBuild, t);
+  const tooltip = isRetry
+    ? t("editable.tooltipRetryShip")
+    : resolveShipTooltip(canFastForward, hasUiBuild, hasDaemonBuild, t);
+  const label = isRetry ? t("editable.retryShip") : t("editable.shipBranch");
+  const icon = isRetry || !canFastForward ? renderUpdateBeforeShipIcon : undefined;
   return (
     <EditableHoverTooltip tooltip={tooltip}>
       <Button
         size="sm"
-        variant="ghost"
-        leftIcon={canFastForward ? undefined : renderUpdateBeforeShipIcon}
+        variant={isRetry ? "default" : "ghost"}
+        leftIcon={icon}
         disabled={disabled}
         onPress={onPress}
       >
-        {t("editable.shipBranch")}
+        {label}
       </Button>
     </EditableHoverTooltip>
   );

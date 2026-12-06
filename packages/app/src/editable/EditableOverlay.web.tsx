@@ -22,8 +22,15 @@ import type {
   EditableReferencedElement,
   EditableRouteContext,
   EditableScreenshotAttachment,
+  EditableShipRequest,
 } from "./types";
 import { useEditableDesktop } from "./use-editable-desktop.web";
+import {
+  mergeDesktopAndPluginBranches,
+  runBoundShipJob,
+  useEditablePlugin,
+  type EditablePluginController,
+} from "./use-editable-plugin";
 import { useEditablePrompt } from "./use-editable-prompt";
 
 const FRAME_GAP = 8;
@@ -256,6 +263,8 @@ function SelectedElementChat({
   prompt,
   bridge,
   branches,
+  editablePlugin,
+  loadedChannel,
   availableTargets,
   lastActiveChatSlug,
   referencedElements,
@@ -278,6 +287,8 @@ function SelectedElementChat({
   prompt: ReturnType<typeof useEditablePrompt>;
   bridge: ReturnType<typeof useEditableDesktop>["bridge"];
   branches: ReturnType<typeof useEditableDesktop>["branches"];
+  editablePlugin: EditablePluginController;
+  loadedChannel: string;
   availableTargets: ReadonlyArray<string>;
   lastActiveChatSlug: string | null;
   referencedElements: ReadonlyArray<EditableReferencedElement>;
@@ -300,15 +311,27 @@ function SelectedElementChat({
       await refresh();
     })();
   });
-  const onShipInlineBranch = useStableEvent((slug: string) => {
-    if (!bridge?.shipBranch) return;
+  const onShipInlineBranch = useStableEvent((req: EditableShipRequest) => {
+    if (editablePlugin.metaOffline) return;
     void (async () => {
-      const res = await bridge.shipBranch!(slug);
-      if (res.ok) prompt.clearBranchAgent?.(slug);
-      await refresh();
+      try {
+        const outcome = await runBoundShipJob({
+          req,
+          editablePlugin,
+          bridge,
+          branches,
+          loadedChannel,
+        });
+        if (outcome.ok) prompt.clearBranchAgent?.(req.slug);
+      } catch {
+        // Error state is surfaced via editablePlugin and WIP row refresh.
+      } finally {
+        await refresh();
+      }
     })();
   });
   const onInlineTurnFinished = useStableEvent(() => {
+    void editablePlugin.refreshWips().catch(() => undefined);
     void bridge?.syncNow?.().finally(() => void refresh());
   });
 
@@ -358,6 +381,7 @@ function SelectedElementChat({
         icon={inlineIcon}
         locatorChip={inlineChat ? selectedLabel : null}
         branch={inlineBranch}
+        daemonListen={branches?.daemonListen ?? null}
         draftControls={draftControls}
         loadedWipSlug={prompt.loadedWipSlug}
         {...liveProps}
@@ -365,7 +389,7 @@ function SelectedElementChat({
         onClose={onClose}
         onPopOut={prompt.hostId ? onPopOutChat : undefined}
         onLoadBranch={bridge?.loadBranch ? onLoadInlineBranch : undefined}
-        onShipBranch={bridge?.shipBranch ? onShipInlineBranch : undefined}
+        onShipBranch={!editablePlugin.metaOffline ? onShipInlineBranch : undefined}
         onTurnFinished={onInlineTurnFinished}
       />
     </InlinePopover>
@@ -678,19 +702,73 @@ function resolveStatusChatRefProps(
   };
 }
 
+function resolveWorkshopServerId(
+  managedWorkshop: boolean,
+  workshopDaemon: ReturnType<typeof useEditableDesktop>["workshopDaemon"],
+  unmanagedHostId: string | null,
+): string | null {
+  if (!managedWorkshop) return unmanagedHostId;
+  return workshopDaemon?.status === "running" ? (workshopDaemon.serverId ?? null) : null;
+}
+
 export function EditableOverlay() {
   const { t } = useTranslation();
   const route = usePathname();
   const router = useRouter();
-  const { bridge, status, workshopDaemon, branches, refresh } = useEditableDesktop();
+  const {
+    bridge,
+    status,
+    workshopDaemon,
+    branches: desktopBranches,
+    refresh: refreshDesktop,
+  } = useEditableDesktop();
+  const managedWorkshop = Boolean(bridge?.startWorkshopDaemon);
+  const [unmanagedHostId, setUnmanagedHostId] = useState<string | null>(null);
+  const workshopServerId = resolveWorkshopServerId(
+    managedWorkshop,
+    workshopDaemon,
+    unmanagedHostId,
+  );
+  const editablePlugin = useEditablePlugin({
+    workshopServerId,
+    workshopDaemon,
+    managedWorkshop,
+  });
+  const { refreshWips } = editablePlugin;
+  const branches = useMemo(
+    () =>
+      mergeDesktopAndPluginBranches({
+        desktopBranches,
+        desktopStatus: status,
+        pluginWips: editablePlugin.wips,
+        pluginBaseBranch: editablePlugin.baseBranch,
+        activeJobsBySlug: editablePlugin.activeJobsBySlug,
+      }),
+    [
+      desktopBranches,
+      status,
+      editablePlugin.wips,
+      editablePlugin.baseBranch,
+      editablePlugin.activeJobsBySlug,
+    ],
+  );
+  const refresh = useCallback(async () => {
+    await Promise.all([refreshDesktop(), refreshWips()]);
+  }, [refreshDesktop, refreshWips]);
   const loadedChannel = branches?.loadedChannel ?? status?.activeChannel ?? "prod";
   const prompt = useEditablePrompt({
     bridge,
     workshopDaemon,
     branches,
+    editablePlugin,
     loadedChannel,
     refreshDesktop: refresh,
   });
+  useEffect(() => {
+    if (!managedWorkshop) {
+      setUnmanagedHostId(prompt.hostId ?? null);
+    }
+  }, [managedWorkshop, prompt.hostId]);
   const chatState = useChatReferencesState();
   const pointerPos = usePointerPositionRef();
   const enabled = prompt.config?.enabled === true;
@@ -781,6 +859,8 @@ export function EditableOverlay() {
           prompt={prompt}
           bridge={bridge}
           branches={branches}
+          editablePlugin={editablePlugin}
+          loadedChannel={loadedChannel}
           availableTargets={availableTargets}
           lastActiveChatSlug={chatState.lastActiveChatSlug}
           referencedElements={chatState.chatReferences}
@@ -802,6 +882,7 @@ export function EditableOverlay() {
         workshopDaemon={workshopDaemon}
         branches={branches}
         workshop={prompt}
+        editablePlugin={editablePlugin}
         onPick={pick.startPick}
         onRefresh={refresh}
         layer={layer}

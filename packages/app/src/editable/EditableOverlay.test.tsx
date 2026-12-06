@@ -22,6 +22,9 @@ const {
   sendAgentMessage,
   cancelAgent,
   respondToPermission,
+  invokePluginRpc,
+  observePluginRpc,
+  hostConnectedRef,
 } = vi.hoisted(() => ({
   isReady: vi.fn(() => true),
   push: vi.fn(),
@@ -48,17 +51,46 @@ const {
   sendAgentMessage: vi.fn().mockResolvedValue(undefined),
   cancelAgent: vi.fn().mockResolvedValue(undefined),
   respondToPermission: vi.fn().mockResolvedValue(undefined),
+  invokePluginRpc: vi.fn().mockResolvedValue({
+    initialized: true,
+    baseBranch: "paseo-customizations",
+    channel: "prod",
+    repoDir: "/Users/tester/.editable-paseo/repo",
+    wips: [],
+    migratedCount: 0,
+  }),
+  observePluginRpc: vi.fn(
+    (
+      _pluginId: string,
+      _method: string,
+      _input: { jobId: string },
+    ): {
+      ready: Promise<void>;
+      release: () => Promise<void>;
+      subscribe: (handlers: { update?: (msg: unknown) => void }) => () => void;
+    } => ({
+      ready: Promise.resolve(),
+      release: vi.fn().mockResolvedValue(undefined),
+      subscribe: vi.fn(() => () => {}),
+    }),
+  ),
+  hostConnectedRef: { current: true },
 }));
 vi.mock("@/runtime/host-runtime", () => ({
+  isHostRuntimeConnected: (snap: { status?: string } | null) => snap?.status === "connected",
+  useHostRuntimeIsConnected: (serverId: string) => Boolean(serverId && hostConnectedRef.current),
   getHostRuntimeStore: () => ({
     getHosts: () => [],
-    getSnapshot: () => null,
+    getSnapshot: (serverId: string) =>
+      serverId && hostConnectedRef.current ? { status: "connected" } : null,
     getClient: () => ({
       fetchAgentTimeline,
       subscribeAgentTimeline,
       sendAgentMessage,
       cancelAgent,
       respondToPermission,
+      invokePluginRpc,
+      observePluginRpc,
       on: vi.fn(() => () => {}),
     }),
   }),
@@ -213,6 +245,26 @@ const titleDiffWorkshopFixture = {
   unreadReplySlugs: ["we-have-tnik"],
 };
 
+function mockJobStreamEvents(events: ReadonlyArray<Record<string, unknown>>): {
+  ready: Promise<void>;
+  release: () => Promise<void>;
+  subscribe: (handlers: { update?: (msg: unknown) => void }) => () => void;
+} {
+  return {
+    ready: Promise.resolve(),
+    release: vi.fn().mockResolvedValue(undefined),
+    subscribe: (handlers) => {
+      queueMicrotask(() => {
+        for (const event of events) {
+          handlers.update?.({ type: "plugin.rpc.event", payload: { event } });
+        }
+      });
+      return () => {};
+    },
+  };
+}
+
+const idleWorkshopFixture = { editing: false, hostId: "workshop" };
 const noopPick = () => {};
 const status: EditableDesktopStatus = {
   runtimeVersion: "desktop-1",
@@ -294,6 +346,22 @@ afterEach(() => {
   push.mockClear();
   send.mockClear();
   startWorkshop.mockClear();
+  invokePluginRpc.mockReset();
+  invokePluginRpc.mockResolvedValue({
+    initialized: true,
+    baseBranch: "paseo-customizations",
+    channel: "prod",
+    repoDir: "/Users/tester/.editable-paseo/repo",
+    wips: [],
+    migratedCount: 0,
+  });
+  observePluginRpc.mockReset();
+  observePluginRpc.mockImplementation(() => ({
+    ready: Promise.resolve(),
+    release: vi.fn().mockResolvedValue(undefined),
+    subscribe: vi.fn(() => () => {}),
+  }));
+  hostConnectedRef.current = true;
   vi.useRealTimers();
 });
 
@@ -428,13 +496,9 @@ describe("Editable overlay", () => {
     ).toBe("Keep this draft too.");
   });
 
-  it("opens the bottom-right status popover with branch switcher, Ship vs Update to main, and blinking Reload pill", async () => {
+  it("opens the bottom-right status popover with Meta-Daemon WIPs, bound Ship jobs, live progress, and blinking Reload pill", async () => {
     const syncNow = vi.fn().mockResolvedValue({ ok: true, updated: false });
     const loadBranch = vi.fn().mockResolvedValue({ ok: true });
-    const shipBranch = vi
-      .fn()
-      .mockResolvedValue({ ok: true, fastForwarded: true, autoLoaded: true });
-    const discardBranch = vi.fn().mockResolvedValue({ ok: true });
     const getWorkshopStatus = vi.fn().mockResolvedValue({
       status: "running",
       serverId: "workshop",
@@ -445,6 +509,157 @@ describe("Editable overlay", () => {
       worktrees: ["fast-branch", "behind-branch"],
       error: null,
     });
+    const pluginWips = [
+      {
+        workspaceId: "ws_fast",
+        slug: "fast-branch",
+        branch: "ed/wip/fast-branch",
+        channel: "wip-fast-branch",
+        worktreePath: "/Users/tester/.editable-paseo/worktrees/fast-branch",
+        title: null,
+        icon: null,
+        status: "ready",
+        summary: "Fast WIP change",
+        diffStat: null,
+        releaseDigest: "d".repeat(64),
+        daemonReleaseDigest: null,
+        services: ["ui"],
+        generation: 1,
+        sourceSha: "2".repeat(40),
+        headSha: "2".repeat(40),
+        dirty: false,
+        hasChanges: true,
+        aheadOfMain: 1,
+        behindMain: 0,
+        canFastForward: true,
+        requiresDaemon: false,
+        requiresNative: false,
+        agentId: "agent-1",
+        error: null,
+        updatedAt: "2026-11-25T10:01:00.000Z",
+        shipState: null,
+        activeJob: null,
+      },
+      {
+        workspaceId: "ws_behind",
+        slug: "behind-branch",
+        branch: "ed/wip/behind-branch",
+        channel: "wip-behind-branch",
+        worktreePath: "/Users/tester/.editable-paseo/worktrees/behind-branch",
+        title: null,
+        icon: null,
+        status: "ready",
+        summary: "Older parallel branch",
+        diffStat: null,
+        releaseDigest: "e".repeat(64),
+        daemonReleaseDigest: null,
+        services: ["ui", "daemon"],
+        generation: 1,
+        sourceSha: "3".repeat(40),
+        headSha: "3".repeat(40),
+        dirty: false,
+        hasChanges: true,
+        aheadOfMain: 1,
+        behindMain: 2,
+        canFastForward: false,
+        requiresDaemon: true,
+        requiresNative: false,
+        agentId: "agent-2",
+        error: null,
+        updatedAt: "2026-11-25T10:00:00.000Z",
+        shipState: null,
+        activeJob: null,
+      },
+      {
+        workspaceId: "ws_question",
+        slug: "question-only",
+        branch: "ed/wip/question-only",
+        channel: "wip-question-only",
+        worktreePath: "/Users/tester/.editable-paseo/worktrees/question-only",
+        title: null,
+        icon: null,
+        status: "idle",
+        summary: "What do you think about these headers?",
+        diffStat: null,
+        releaseDigest: null,
+        daemonReleaseDigest: null,
+        services: [],
+        generation: null,
+        sourceSha: "1".repeat(40),
+        headSha: "1".repeat(40),
+        dirty: false,
+        hasChanges: false,
+        aheadOfMain: 0,
+        behindMain: 0,
+        canFastForward: false,
+        requiresDaemon: false,
+        requiresNative: false,
+        agentId: "agent-3",
+        error: null,
+        updatedAt: "2026-11-25T09:59:00.000Z",
+        shipState: null,
+        activeJob: null,
+      },
+    ];
+    let jobCounter = 0;
+    invokePluginRpc.mockImplementation(
+      async (_pluginId: string, method: string, input: Record<string, unknown>) => {
+        if (method === "editable.wips.list") {
+          return {
+            initialized: true,
+            baseBranch: "paseo-customizations",
+            channel: "prod",
+            repoDir: "/Users/tester/.editable-paseo/repo",
+            wips: pluginWips,
+            migratedCount: 0,
+          };
+        }
+        if (method === "editable.job.start") {
+          jobCounter += 1;
+          return {
+            ok: true,
+            jobId: `job-${jobCounter}`,
+            kind: input.kind,
+            slug: (input.slug as string) ?? null,
+            startedAt: "2026-11-25T10:05:00.000Z",
+          };
+        }
+        return { ok: true };
+      },
+    );
+    observePluginRpc.mockImplementation(
+      (_pluginId: string, _method: string, input: { jobId: string }) => {
+        const slug = input.jobId === "job-1" ? "fast-branch" : "behind-branch";
+        return mockJobStreamEvents([
+          {
+            jobId: input.jobId,
+            kind: "ship",
+            slug,
+            event: "progress",
+            step: "verify",
+            message: "Verifying WIP commit…",
+            pct: 40,
+            timestamp: "2026-11-25T10:05:01.000Z",
+          },
+          {
+            jobId: input.jobId,
+            kind: "ship",
+            slug,
+            event: "done",
+            step: "done",
+            message: "Shipped cleanly.",
+            pct: 100,
+            result: {
+              ok: true,
+              fastForwarded: input.jobId === "job-1",
+              electronPublish: { releaseDigest: "d".repeat(64), generation: 9 },
+            },
+            timestamp: "2026-11-25T10:05:02.000Z",
+          },
+        ]);
+      },
+    );
+
     const getBranches = vi.fn().mockResolvedValue({
       loadedChannel: "prod",
       loadedDigest: digest,
@@ -452,7 +667,7 @@ describe("Editable overlay", () => {
       main: {
         slug: "main",
         channel: "prod",
-        branch: "feat/editable-paseo-desktop",
+        branch: "paseo-customizations",
         isMain: true,
         status: "ready",
         summary: "Current main release",
@@ -469,70 +684,7 @@ describe("Editable overlay", () => {
         error: null,
         updatedAt: "2026-11-25T10:00:00.000Z",
       },
-      branches: [
-        {
-          slug: "fast-branch",
-          channel: "wip-fast-branch",
-          branch: "ed/wip/fast-branch",
-          isMain: false,
-          status: "ready",
-          summary: "Fast WIP change",
-          releaseDigest: "d".repeat(64),
-          generation: 1,
-          sourceSha: "2".repeat(40),
-          behindMain: false,
-          canFastForward: true,
-          requiresDaemon: false,
-          hasUpdate: false,
-          loaded: false,
-          remoteOnly: false,
-          agentId: "agent-1",
-          error: null,
-          updatedAt: "2026-11-25T10:01:00.000Z",
-        },
-        {
-          slug: "behind-branch",
-          channel: "wip-behind-branch",
-          branch: "ed/wip/behind-branch",
-          isMain: false,
-          status: "ready",
-          summary: "Older parallel branch",
-          releaseDigest: "e".repeat(64),
-          generation: 1,
-          sourceSha: "3".repeat(40),
-          hasChanges: true,
-          behindMain: true,
-          canFastForward: false,
-          requiresDaemon: true,
-          hasUpdate: false,
-          loaded: false,
-          remoteOnly: false,
-          agentId: "agent-2",
-          error: null,
-          updatedAt: "2026-11-25T10:00:00.000Z",
-        },
-        {
-          slug: "question-only",
-          channel: "wip-question-only",
-          branch: "ed/wip/question-only",
-          isMain: false,
-          status: "idle",
-          summary: "What do you think about these headers?",
-          releaseDigest: null,
-          generation: null,
-          sourceSha: "1".repeat(40),
-          hasChanges: false,
-          behindMain: false,
-          canFastForward: false,
-          requiresDaemon: false,
-          hasUpdate: false,
-          loaded: false,
-          remoteOnly: false,
-          agentId: "agent-3",
-          error: null,
-          updatedAt: "2026-11-25T09:59:00.000Z",
-        },
-      ],
+      branches: [],
     });
     const bridge = {
       getStatus: vi.fn().mockResolvedValue({ ...status, releaseSummary: "Current main release" }),
@@ -540,8 +692,6 @@ describe("Editable overlay", () => {
       syncNow,
       getBranches,
       loadBranch,
-      shipBranch,
-      discardBranch,
       getWorkshopStatus,
       startWorkshopDaemon: vi.fn(),
     } satisfies Partial<EditableDesktopBridge>;
@@ -554,9 +704,9 @@ describe("Editable overlay", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Editable Paseo status" }));
     const popover = await screen.findByRole("dialog", { name: "Editable Paseo" });
+    await waitFor(() => expect(popover.textContent).toContain("fast-branch"));
     expect(popover.textContent).toContain("main");
     expect(popover.textContent).toContain("v8");
-    expect(popover.textContent).toContain("fast-branch");
     expect(popover.textContent).toContain("behind-branch");
     expect(popover.textContent).toContain("question-only");
     expect(popover.textContent).toContain("No changes");
@@ -565,7 +715,7 @@ describe("Editable overlay", () => {
     expect(popover.textContent).toContain("behind main");
     expect(popover.textContent).toContain("Fallback");
 
-    // Only the 2 branches with changes offer Load / Ship / Update to main; question-only only offers Chat + discard
+    // Only the 2 branches with changes offer Load / Ship; question-only only offers Chat + discard
     expect(screen.getAllByRole("button", { name: "Load" })).toHaveLength(2);
     expect(screen.getAllByRole("button", { name: "Chat" })).toHaveLength(3);
 
@@ -577,10 +727,31 @@ describe("Editable overlay", () => {
     expect(screen.getByRole("tooltip").textContent).toContain("Updates with latest main");
     fireEvent.mouseLeave(shipButtons[1]!.parentElement!);
 
+    // Clicking Ship passes strict (expectSha, expectUiDigest, workspaceId) bindings to plugins/editable
     fireEvent.click(shipButtons[0]!);
-    await waitFor(() => expect(shipBranch).toHaveBeenCalledWith("fast-branch"));
+    await waitFor(() =>
+      expect(invokePluginRpc).toHaveBeenCalledWith("editable", "editable.job.start", {
+        kind: "ship",
+        slug: "fast-branch",
+        workspaceId: "ws_fast",
+        expectSha: "2".repeat(40),
+        expectUiDigest: "d".repeat(64),
+        upload: true,
+      }),
+    );
+    await waitFor(() => expect(loadBranch).toHaveBeenCalledWith("prod"));
+
     fireEvent.click(shipButtons[1]!);
-    await waitFor(() => expect(shipBranch).toHaveBeenCalledWith("behind-branch"));
+    await waitFor(() =>
+      expect(invokePluginRpc).toHaveBeenCalledWith("editable", "editable.job.start", {
+        kind: "ship",
+        slug: "behind-branch",
+        workspaceId: "ws_behind",
+        expectSha: "3".repeat(40),
+        expectUiDigest: "e".repeat(64),
+        upload: true,
+      }),
+    );
 
     fireEvent.click(screen.getAllByRole("button", { name: "Load" })[0]!);
     await waitFor(() => expect(loadBranch).toHaveBeenCalledWith("wip-fast-branch"));
@@ -915,26 +1086,133 @@ describe("Editable overlay", () => {
     });
   });
 
-  it("shows service badges with tooltips, enables Load with running-daemon warning on staged daemon branches, and handles unstaged daemon branches", async () => {
+  it("shows service badges with Try on daily Paseo tooltips, dynamic daemon port warning, and bound daemon Ship", async () => {
     const loadBranch = vi
       .fn()
       .mockResolvedValue({ ok: true, uiChanged: false, daemonSwapped: true });
-    const shipBranch = vi
-      .fn()
-      .mockResolvedValue({ ok: true, fastForwarded: false, autoLoaded: false });
     const daemonDigest = "d".repeat(64);
+    const getWorkshopStatus = vi.fn().mockResolvedValue({
+      status: "running",
+      serverId: "workshop",
+      listen: "127.0.0.1:6769",
+      pid: 1234,
+      home: "/Users/tester/.paseo-workshop",
+      repoDir: "/Users/tester/.editable-paseo/repo",
+      worktrees: ["daemon-staged-ready", "unstaged-draft"],
+      error: null,
+    });
+    invokePluginRpc.mockImplementation(
+      async (_pluginId: string, method: string, input: Record<string, unknown>) => {
+        if (method === "editable.wips.list") {
+          return {
+            initialized: true,
+            baseBranch: "paseo-customizations",
+            channel: "prod",
+            repoDir: "/Users/tester/.editable-paseo/repo",
+            wips: [
+              {
+                workspaceId: "ws_daemon",
+                slug: "daemon-staged-ready",
+                channel: "wip-daemon-staged-ready",
+                branch: "ed/wip/daemon-staged-ready",
+                worktreePath: "/Users/tester/.editable-paseo/worktrees/daemon-staged-ready",
+                title: null,
+                icon: null,
+                status: "ready",
+                summary: "Enable Antigravity response metadata",
+                diffStat: null,
+                releaseDigest: null,
+                daemonReleaseDigest: daemonDigest,
+                services: ["daemon"],
+                generation: 1,
+                sourceSha: "2".repeat(40),
+                headSha: "2".repeat(40),
+                dirty: false,
+                hasChanges: true,
+                aheadOfMain: 1,
+                behindMain: 1,
+                canFastForward: false,
+                requiresDaemon: true,
+                requiresNative: false,
+                agentId: "agent-1",
+                error: null,
+                updatedAt: "2026-11-26T10:01:00.000Z",
+                shipState: null,
+                activeJob: null,
+              },
+              {
+                workspaceId: "ws_draft",
+                slug: "unstaged-draft",
+                channel: "wip-unstaged-draft",
+                branch: "ed/wip/unstaged-draft",
+                worktreePath: "/Users/tester/.editable-paseo/worktrees/unstaged-draft",
+                title: null,
+                icon: null,
+                status: "draft",
+                summary: "Work in progress",
+                diffStat: null,
+                releaseDigest: null,
+                daemonReleaseDigest: null,
+                services: ["ui"],
+                generation: null,
+                sourceSha: "3".repeat(40),
+                headSha: "3".repeat(40),
+                dirty: true,
+                hasChanges: true,
+                aheadOfMain: 0,
+                behindMain: 0,
+                canFastForward: false,
+                requiresDaemon: false,
+                requiresNative: false,
+                agentId: "agent-2",
+                error: null,
+                updatedAt: "2026-11-26T10:02:00.000Z",
+                shipState: null,
+                activeJob: null,
+              },
+            ],
+            migratedCount: 0,
+          };
+        }
+        if (method === "editable.job.start") {
+          return {
+            ok: true,
+            jobId: "job-daemon-1",
+            kind: input.kind,
+            slug: (input.slug as string) ?? null,
+            startedAt: "2026-11-26T10:03:00.000Z",
+          };
+        }
+        return { ok: true };
+      },
+    );
+    observePluginRpc.mockImplementation(() =>
+      mockJobStreamEvents([
+        {
+          jobId: "job-daemon-1",
+          kind: "ship",
+          slug: "daemon-staged-ready",
+          event: "done",
+          step: "done",
+          message: "Shipped cleanly.",
+          pct: 100,
+          result: { ok: true, fastForwarded: false },
+          timestamp: "2026-11-26T10:03:05.000Z",
+        },
+      ]),
+    );
     const getBranches = vi.fn().mockResolvedValue({
       loadedChannel: "prod",
       loadedDigest: digest,
       loadedDaemonDigest: null,
       daemonRunning: true,
-      daemonListen: "127.0.0.1:6770",
+      daemonListen: "127.0.0.1:6767",
       mainDaemonGeneration: null,
       safeRenderer: false,
       main: {
         slug: "main",
         channel: "prod",
-        branch: "feat/editable-paseo-desktop",
+        branch: "paseo-customizations",
         isMain: true,
         status: "ready",
         summary: "Main",
@@ -956,67 +1234,15 @@ describe("Editable overlay", () => {
         error: null,
         updatedAt: "2026-11-26T10:00:00.000Z",
       },
-      branches: [
-        {
-          slug: "daemon-staged-ready",
-          channel: "wip-daemon-staged-ready",
-          branch: "ed/wip/daemon-staged-ready",
-          isMain: false,
-          status: "ready",
-          summary: "Enable Antigravity response metadata",
-          releaseDigest: null,
-          daemonReleaseDigest: daemonDigest,
-          services: ["daemon"],
-          generation: 1,
-          sourceSha: "2".repeat(40),
-          hasChanges: true,
-          behindMain: true,
-          canFastForward: false,
-          requiresDaemon: true,
-          hasUpdate: false,
-          hasUiUpdate: false,
-          hasDaemonUpdate: false,
-          requiresDaemonRestartOnLoad: true,
-          loaded: false,
-          remoteOnly: false,
-          agentId: "agent-1",
-          error: null,
-          updatedAt: "2026-11-26T10:01:00.000Z",
-        },
-        {
-          slug: "unstaged-draft",
-          channel: "wip-unstaged-draft",
-          branch: "ed/wip/unstaged-draft",
-          isMain: false,
-          status: "draft",
-          summary: "Work in progress",
-          releaseDigest: null,
-          daemonReleaseDigest: null,
-          services: ["ui"],
-          generation: null,
-          sourceSha: "3".repeat(40),
-          hasChanges: true,
-          behindMain: false,
-          canFastForward: false,
-          requiresDaemon: false,
-          hasUpdate: false,
-          hasUiUpdate: false,
-          hasDaemonUpdate: false,
-          requiresDaemonRestartOnLoad: false,
-          loaded: false,
-          remoteOnly: false,
-          agentId: "agent-2",
-          error: null,
-          updatedAt: "2026-11-26T10:02:00.000Z",
-        },
-      ],
+      branches: [],
     });
     const bridge = {
       getStatus: vi.fn().mockResolvedValue(status),
       reportHealthy: vi.fn().mockResolvedValue(undefined),
       getBranches,
       loadBranch,
-      shipBranch,
+      getWorkshopStatus,
+      startWorkshopDaemon: vi.fn(),
     } satisfies Partial<EditableDesktopBridge>;
     window.paseoDesktop = { editable: bridge as unknown as EditableDesktopBridge };
     setup();
@@ -1024,18 +1250,18 @@ describe("Editable overlay", () => {
     fireEvent.click(screen.getByRole("button", { name: "Editable Paseo status" }));
     expect(await screen.findByText("daemon-staged-ready")).toBeTruthy();
 
-    // Staged daemon-only branch shows Load WITH amber warning icon + tooltip because :6770 is running
+    // Staged daemon-only branch shows Load WITH amber warning icon + Try on daily Paseo (:6767) tooltip
     const loadBtn = screen.getByRole("button", { name: "Load" });
     expect(document.querySelectorAll('[data-ed-daemon-restart-warn="true"]')).toHaveLength(1);
     fireEvent.mouseEnter(loadBtn.parentElement!);
     expect(screen.getByRole("tooltip").textContent).toContain(
-      "Will restart the running dev daemon (:6770)",
+      "Try on daily Paseo: restarts the running Paseo daemon (:6767)",
     );
     fireEvent.mouseLeave(loadBtn.parentElement!);
     fireEvent.click(loadBtn);
     await waitFor(() => expect(loadBranch).toHaveBeenCalledWith("wip-daemon-staged-ready"));
 
-    // Ship button shows update icon + tooltip for behind-main daemon branch
+    // Ship button shows update icon + tooltip for behind-main daemon branch and binds daemon digest
     expect(document.querySelectorAll('[data-ed-ship-update="true"]')).toHaveLength(1);
     const daemonShipBtn = screen.getByRole("button", { name: "Ship" });
     fireEvent.mouseEnter(daemonShipBtn.parentElement!);
@@ -1044,19 +1270,185 @@ describe("Editable overlay", () => {
     );
     fireEvent.mouseLeave(daemonShipBtn.parentElement!);
     fireEvent.click(daemonShipBtn);
-    await waitFor(() => expect(shipBranch).toHaveBeenCalledWith("daemon-staged-ready"));
+    await waitFor(() =>
+      expect(invokePluginRpc).toHaveBeenCalledWith("editable", "editable.job.start", {
+        kind: "ship",
+        slug: "daemon-staged-ready",
+        workspaceId: "ws_daemon",
+        expectSha: "2".repeat(40),
+        expectDaemonDigest: daemonDigest,
+        upload: true,
+      }),
+    );
 
     // Hovering Daemon service badge & Draft badge shows explanatory tooltips
     const daemonBadge = screen.getByText("Daemon");
     fireEvent.mouseEnter(daemonBadge);
     expect(screen.getByRole("tooltip").textContent).toContain(
-      "hot-swaps the local dev daemon (:6770)",
+      "Try on daily Paseo (hot-swaps your local Paseo daemon",
     );
     fireEvent.mouseLeave(daemonBadge);
 
     const draftBadge = screen.getByText("Draft");
     fireEvent.mouseEnter(draftBadge);
     expect(screen.getByRole("tooltip").textContent).toContain("uncommitted or unstaged edits");
+  });
+
+  it("shows explicit Workshop offline banner with 1-click Start Workshop when Meta-Daemon is offline and keeps Recovery usable", async () => {
+    hostConnectedRef.current = false;
+    const bridge = {
+      getStatus: vi.fn().mockResolvedValue(status),
+      reportHealthy: vi.fn().mockResolvedValue(undefined),
+      getBranches: vi.fn().mockResolvedValue({
+        loadedChannel: "prod",
+        loadedDigest: digest,
+        safeRenderer: false,
+        main: titleDiffBranchesFixture.main,
+        branches: [],
+      }),
+      loadBranch: vi.fn().mockResolvedValue({ ok: true }),
+      useRecoveryRenderer: vi.fn().mockResolvedValue(undefined),
+      getWorkshopStatus: vi.fn().mockResolvedValue({
+        status: "stopped",
+        serverId: null,
+        listen: "127.0.0.1:6769",
+        pid: null,
+        home: "/Users/tester/.paseo-workshop",
+        repoDir: "/Users/tester/.editable-paseo/repo",
+        worktrees: [],
+        error: null,
+      }),
+      startWorkshopDaemon: vi.fn(),
+    } satisfies Partial<EditableDesktopBridge>;
+    window.paseoDesktop = { editable: bridge as unknown as EditableDesktopBridge };
+    setup();
+
+    fireEvent.click(screen.getByRole("button", { name: "Editable Paseo status" }));
+    const banner = await screen.findByText("Workshop offline — WIP management unavailable");
+    expect(banner).toBeTruthy();
+    expect(invokePluginRpc).not.toHaveBeenCalled();
+
+    // 1-click Start Workshop inside offline banner invokes startWorkshop
+    const startButtons = screen.getAllByRole("button", { name: "Start Workshop" });
+    fireEvent.click(startButtons[0]!);
+    await waitFor(() => expect(startWorkshop).toHaveBeenCalledTimes(1));
+
+    // Fallback UI remains usable even while Meta-Daemon is offline
+    expect(screen.getByRole("button", { name: "Fallback" })).toBeTruthy();
+  });
+
+  it("renders live streaming job progress and Retry Ship button for paused resumable ships", async () => {
+    const startJob = vi.fn().mockResolvedValue({
+      jobId: "job-retry",
+      kind: "ship",
+      slug: "offline-ship",
+      event: "done",
+      step: "done",
+      message: "Shipped cleanly.",
+      pct: 100,
+      result: { ok: true, fastForwarded: true },
+      timestamp: "2026-12-06T12:00:00.000Z",
+    });
+    const pausedShipPlugin = {
+      wips: [],
+      baseBranch: "paseo-customizations",
+      repoDir: "/repo",
+      pluginReady: true,
+      metaOffline: false,
+      pluginError: null,
+      activeJobsBySlug: {},
+      refreshWips: vi.fn().mockResolvedValue(undefined),
+      createWip: vi.fn(),
+      updateWipMeta: vi.fn(),
+      discardWip: vi.fn(),
+      startJob,
+      triggerGitSync: vi.fn(),
+    };
+    const branchesWithPausedAndRunning = {
+      ...titleDiffBranchesFixture,
+      branches: [
+        {
+          ...titleDiffBranchesFixture.branches[0]!,
+          slug: "offline-ship",
+          channel: "wip-offline-ship",
+          branch: "ed/wip/offline-ship",
+          title: "Offline Ship",
+          loaded: false,
+          workspaceId: "ws_offline",
+          sourceSha: "5".repeat(40),
+          shipState: {
+            schemaVersion: 1 as const,
+            slug: "offline-ship",
+            wipSha: "5".repeat(40),
+            landedSha: "5".repeat(40),
+            fastForwarded: true,
+            summary: "Landed locally while offline",
+            pushed: false,
+            pushWarning: "Could not reach origin",
+            publishedLocal: true,
+            publishedCloud: false,
+            publishWarning: null,
+            electronReleaseDigest: digest,
+            daemonReleaseDigest: null,
+            generation: 22,
+            updatedAt: "2026-12-06T11:55:00.000Z",
+          },
+          activeJob: null,
+        },
+        {
+          ...titleDiffBranchesFixture.branches[0]!,
+          slug: "streaming-stage",
+          channel: "wip-streaming-stage",
+          branch: "ed/wip/streaming-stage",
+          title: "Streaming Stage",
+          status: "working" as const,
+          loaded: false,
+          workspaceId: "ws_stream",
+          shipState: null,
+          activeJob: {
+            jobId: "job-stage-1",
+            kind: "stage" as const,
+            slug: "streaming-stage",
+            status: "running" as const,
+            step: "build-ui",
+            message: "Exporting signed web UI bundle…",
+            pct: 62,
+            startedAt: "2026-12-06T11:58:00.000Z",
+            finishedAt: null,
+            error: null,
+          },
+        },
+      ],
+    };
+
+    const props = {
+      bridge: undefined,
+      status,
+      workshopDaemon: null,
+      branches: branchesWithPausedAndRunning,
+      workshop: idleWorkshopFixture,
+      editablePlugin: pausedShipPlugin,
+      onPick: noopPick,
+      layer: 100,
+    };
+    render(<EditableStatusPill {...props} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Editable Paseo status" }));
+    expect(screen.getByText("Ship paused")).toBeTruthy();
+    expect(screen.getByText("Exporting signed web UI bundle…")).toBeTruthy();
+    expect(screen.getByText("62%")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry Ship" }));
+    await waitFor(() =>
+      expect(startJob).toHaveBeenCalledWith({
+        kind: "ship",
+        slug: "offline-ship",
+        workspaceId: "ws_offline",
+        expectSha: "5".repeat(40),
+        upload: true,
+        push: true,
+      }),
+    );
   });
 
   it("displays chat title, feature summary + latest turn separately, and production-only diff stat with hover drilldown", async () => {
