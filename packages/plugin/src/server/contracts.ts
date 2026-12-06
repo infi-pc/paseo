@@ -41,6 +41,10 @@ export interface PluginSettings<Schema extends ZodType> {
 }
 
 export interface PluginServerContext extends PluginLifecycleRegistration {
+  /** Daemon-connected Paseo SDK handle available to background timers and watchers. */
+  readonly paseo?: PaseoApi;
+  /** Resolved daemon home directory (e.g. `~/.paseo` or `~/.paseo-workshop`) for host-local plugin state. */
+  readonly paseoHome?: string;
   registerSettings<Schema extends ZodType>(
     definition: import("../settings.js").SettingsDefinition<Schema>,
   ): PluginSettings<Schema>;

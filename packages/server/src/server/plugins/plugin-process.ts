@@ -26,6 +26,7 @@ import {
   PluginSubscriptionHandlers,
   type PluginSubscriptionHandler,
 } from "./subscription-handlers.js";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ZodType } from "zod";
 import {
@@ -465,7 +466,12 @@ export function createPluginWorker(options: {
           send({ type: "settings.changed", settingsId }),
         )
       : null;
+    const resolvedPaseoHome = message.settingsDirectory
+      ? path.resolve(message.settingsDirectory, "..", "..")
+      : undefined;
     const contributedCleanup = contribute({
+      paseo,
+      ...(resolvedPaseoHome ? { paseoHome: resolvedPaseoHome } : {}),
       handle,
       registerProvider,
       registerUsageSource,

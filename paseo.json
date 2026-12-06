@@ -31,5 +31,39 @@
     "typecheck": {
       "command": "npm run typecheck"
     }
-  }
+  },
+  "automations": [
+    {
+      "id": "post-merge-check",
+      "name": "Post-merge confidence check",
+      "description": "Runs fast merged-monorepo verification (paseo-ed check) after paseo-customizations advances; spawns an investigation agent only on failure.",
+      "trigger": {
+        "kind": "git-ref",
+        "remote": "origin",
+        "ref": "paseo-customizations",
+        "pollIntervalSeconds": 120
+      },
+      "action": {
+        "kind": "command",
+        "command": "paseo-ed check --json",
+        "timeoutSeconds": 900,
+        "onFailure": "spawn-agent"
+      }
+    },
+    {
+      "id": "upstream-sync-candidate",
+      "name": "Upstream sync candidate (upstream/main)",
+      "description": "Watches upstream/main for new commits and spawns an agent in a fresh worktree to check fork status, merge cleanly if small, verify, and stage a Try candidate.",
+      "trigger": {
+        "kind": "git-ref",
+        "remote": "upstream",
+        "ref": "main",
+        "pollIntervalSeconds": 21600
+      },
+      "action": {
+        "kind": "agent",
+        "prompt": "Upstream `upstream/main` advanced to {{shortSha}} (`{{sha}}`).\n\nCommit summary:\n{{diffStat}}\n\nPlease:\n1. Run `npm run fork:status` to inspect upstream changes vs our fork.\n2. If the upstream delta is clean and small with no conflicts in core hotspots, merge `upstream/main` into a fresh WIP branch, run `paseo-ed check`, and stage a signed 'Try upstream sync ({{shortSha}})' candidate with a concise diff summary.\n3. If there are non-trivial conflicts, summarize them clearly and wait for human review."
+      }
+    }
+  ]
 }

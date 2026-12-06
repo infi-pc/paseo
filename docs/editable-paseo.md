@@ -116,17 +116,32 @@ Instead, `paseo-ed` uses two layers on macOS APFS:
 - When `~/.editable-paseo/config.json` sets `"autoPush": true`, `paseo-ed ship` automatically pushes `paseo-customizations` to `origin` after landing (soft-warning when offline instead of failing the ship; pass `--no-push` to skip).
 - `paseo-ed git-sync` fetches `origin` and fast-forwards `paseo-customizations` (and pushes if local is ahead and `autoPush` is enabled). Desktop's `branches.ts` triggers `git-sync` in the background, throttled to at most once every 60 seconds.
 
-### Fast local confidence check
+### Fast local confidence check (`paseo-ed check`), GC (`paseo-ed gc`), and desktop rebuilds
 
 Instead of waiting on full GitHub CI, run:
 
 ```bash
-paseo-ed check                 # Check ~/.editable-paseo/repo
-paseo-ed check <slug>          # Check a specific WIP worktree
-paseo-ed check --skip-smoke    # Typecheck + core unit tests only
+paseo-ed check                  # Check current Paseo checkout (or ~/.editable-paseo/repo)
+paseo-ed check <slug>           # Check a specific WIP worktree
+paseo-ed check --isolated       # Check baseBranch in a clean detached CoW worktree
+paseo-ed check --playwright     # Include Playwright browser smoke in an isolated PASEO_HOME
+paseo-ed gc --dry-run           # Preview unreferenced release & stale staging cleanup
+paseo-ed gc --keep 5            # Prune old unreferenced releases (never deletes active/LKG/channels)
+paseo-ed rebuild-desktop        # Build signed macOS arm64 Paseo.app + smoke + recovery gate + stage
+paseo-ed rebuild-desktop --swap # Same as above, then back up and APFS CoW swap /Applications/Paseo.app
 ```
 
-`paseo-ed check` runs full-workspace `tsgo`, core unit suites (`protocol`, `client`, `desktop`, `app/editable`), and Playwright browser smoke tests against an isolated temporary `PASEO_HOME`.
+`paseo-ed check` runs full-workspace `tsgo`, `oxlint`, `oxfmt --check`, `editable-core`/`editable-cli` tests, script contracts, built-in plugin tests, desktop editable/preload/cli-install tests, app editable unit tests, and optional Playwright browser smoke tests against an isolated temporary `PASEO_HOME`.
+
+### General Project Automations (`plugins/automations`)
+
+Built-in plugin `plugins/automations` provides general host-local project automations across all Paseo hosts (daily MacBook Pro `:6767`, Meta-Daemon `:6769`, Mac mini, or Linux hosts) with zero special-casing:
+
+- **Triggers:** `git-ref` (SHA-deduplicated remote/local ref polling + instant `automations.trigger` RPC) and standard 5-field `cron` (optional IANA timezone).
+- **Actions (isolated detached worktree, concurrency=1 per rule):**
+  - `command`: deterministic shell command (**0 LLM tokens when green**; bounded log + status history; optional `onFailure: "spawn-agent"` creates a worktree agent with commit SHA, diff summary, and failing log in Paseo Inbox).
+  - `agent`: spawns a Paseo agent in an isolated worktree via `context.paseo`.
+- **Opt-in security invariant:** Repositories may declare suggested `"automations"` presets in `paseo.json`, surfaced read-only in the **Automations** screen (`automations.presets.discover`). Untrusted repos never auto-execute commands; each host must explicitly enable presets into its local `<PASEO_HOME>/automations.json`.
 
 ## Click-time rich context, live inspector (`paseo-ed app`), and redaction policy
 
@@ -164,23 +179,11 @@ Because Editable Paseo runs locally on your own personal machine, inspection use
 
 ## Rebuilding `/Applications/Paseo.app` locally and rollback
 
-UI (`packages/app/**`) and daemon (`packages/server/**`, `packages/protocol/**`) edits hot-swap automatically. Rebuild `/Applications/Paseo.app` only when `packages/desktop/src/**` or native/packaging dependencies change:
+UI (`packages/app/**`) and daemon (`packages/server/**`, `packages/protocol/**`, `plugins/**`) edits hot-swap automatically. Rebuild `/Applications/Paseo.app` only when `packages/desktop/src/**` or native/packaging dependencies change:
 
 ```bash
-cd ~/.editable-paseo/repo
-rm -rf packages/app/dist packages/desktop/release
-npm run build:desktop -- --publish never --mac dir --arm64 \
-  -c.mac.hardenedRuntime=false \
-  -c.mac.notarize=false \
-  -c.mac.identity="E36CA5209D7CC999DE39D1C24FC16FD228888040"
-```
-
-Quit Paseo, then swap the signed bundle with APFS copy-on-write and reopen:
-
-```bash
-rm -rf "/Applications/Paseo.app"
-cp -cRP "$HOME/.editable-paseo/repo/packages/desktop/release/mac-arm64/Paseo.app" "/Applications/Paseo.app"
-open "/Applications/Paseo.app"
+paseo-ed rebuild-desktop        # Stages verified signed Paseo-<sha>.app and prints swap command
+paseo-ed rebuild-desktop --swap # Builds, verifies, backs up /Applications/Paseo.app, and swaps via APFS CoW
 ```
 
 ### Recovery options

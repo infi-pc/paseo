@@ -37,7 +37,10 @@ import {
   syncGitBaseBranch,
   validateSlug,
 } from "./git.js";
+import { isPaseoMonorepoDir, runUnifiedCheck } from "./check.js";
+import { runEditableGc } from "./gc.js";
 import { emitProgress } from "./progress.js";
+import { runRebuildDesktop } from "./rebuild-desktop.js";
 import { executeResumableShip } from "./ship.js";
 import { deleteShipState } from "./ship-state.js";
 import { claimWarmWorktree, spawnBackgroundWarmPool, warmWorktreePool } from "./warm-pool.js";
@@ -45,7 +48,6 @@ import {
   buildDaemonArtifact,
   buildElectronArtifact,
   publishChannelSurfaces,
-  runConfidenceCheck,
   runScopedVerify,
   signAndPublishElectronLocal,
   signAndStageReleaseLocal,
@@ -84,6 +86,13 @@ const BOOLEAN_FLAGS = new Set([
   "force-daemon",
   "no-push",
   "skip-smoke",
+  "playwright",
+  "isolated",
+  "fail-fast",
+  "dry-run",
+  "include-apps",
+  "swap",
+  "unsigned",
   "progress",
 ]);
 
@@ -171,6 +180,9 @@ function printHelp(): void {
       "  paseo-ed publish-ios-ota <slug> --runtime-version <ver> --summary <text> [--skip-export] [--json]",
       "  paseo-ed sync [--cloud-url <url>] [--channel prod] [--json]",
       "  paseo-ed ship <slug> [--summary <text>] [--push] [--upload] [--keep-worktree] [--skip-verify] [--skip-export] [--json]",
+      "  paseo-ed check [slug-or-path] [--isolated] [--ref <ref>] [--playwright] [--fail-fast] [--progress] [--json]",
+      "  paseo-ed gc [--dry-run] [--keep <n>] [--include-apps] [--json]",
+      "  paseo-ed rebuild-desktop [--ref <ref>] [--cwd <dir>] [--identity <sha1>] [--unsigned] [--out <path>] [--skip-smoke] [--swap] [--progress] [--json]",
       "  paseo-ed rollback-local [--packaged] [--json]",
       "  paseo-ed revert <sha> [--push] [--json]",
     ].join("\n") + "\n",
@@ -1115,15 +1127,71 @@ async function handleGitSync(ctx: CliContext): Promise<number> {
 
 async function handleCheck(ctx: CliContext): Promise<number> {
   const target = ctx.positionals[1];
-  const worktreeDir = target ? await resolveWorktreeDir(ctx.paths, target) : ctx.paths.repoDir;
-  if (target) {
+  const explicitCwd = stringFlag(ctx.flags, "cwd");
+  const isolated = boolFlag(ctx.flags, "isolated");
+  const config = await readEditableConfig(ctx.paths.configPath).catch(() => null);
+
+  let worktreeDir: string;
+  if (explicitCwd) {
+    worktreeDir = path.resolve(explicitCwd);
+  } else if (target) {
+    worktreeDir = await resolveWorktreeDir(ctx.paths, target);
     await ensureWorktreeDepsIfManaged(ctx.paths, worktreeDir);
+  } else if (!isolated && (await isPaseoMonorepoDir(process.cwd()))) {
+    worktreeDir = process.cwd();
+  } else {
+    worktreeDir = ctx.paths.repoDir;
   }
-  const result = await runConfidenceCheck(worktreeDir, {
-    skipSmoke: boolFlag(ctx.flags, "skip-smoke"),
+
+  const playwright = boolFlag(ctx.flags, "playwright") && !boolFlag(ctx.flags, "skip-smoke");
+  const result = await runUnifiedCheck({
+    worktreeDir,
+    isolated,
+    repoDir: ctx.paths.repoDir,
+    ref: stringFlag(ctx.flags, "ref") ?? config?.baseBranch ?? "HEAD",
+    editableHome: ctx.paths.home,
+    playwright,
+    progress: boolFlag(ctx.flags, "progress"),
+    failFast: boolFlag(ctx.flags, "fail-fast"),
   });
   emit(result, ctx.json);
   return result.ok ? 0 : 1;
+}
+
+async function handleGc(ctx: CliContext): Promise<number> {
+  const keepRaw = stringFlag(ctx.flags, "keep");
+  const keep = keepRaw !== undefined ? Number(keepRaw) : undefined;
+  if (keep !== undefined && (!Number.isInteger(keep) || keep < 0)) {
+    throw new Error(`Invalid --keep value "${keepRaw}". Expected a non-negative integer.`);
+  }
+  const result = await runEditableGc({
+    paths: ctx.paths,
+    dryRun: boolFlag(ctx.flags, "dry-run"),
+    keep,
+    includeApps: boolFlag(ctx.flags, "include-apps"),
+  });
+  emit(result, ctx.json);
+  return 0;
+}
+
+async function handleRebuildDesktop(ctx: CliContext): Promise<number> {
+  const config = await readEditableConfig(ctx.paths.configPath).catch(() => null);
+  const result = await runRebuildDesktop({
+    paths: ctx.paths,
+    config,
+    ref: stringFlag(ctx.flags, "ref") ?? ctx.positionals[1],
+    cwd: stringFlag(ctx.flags, "cwd"),
+    identity: stringFlag(ctx.flags, "identity"),
+    unsigned: boolFlag(ctx.flags, "unsigned"),
+    outPath: stringFlag(ctx.flags, "out"),
+    skipSmoke: boolFlag(ctx.flags, "skip-smoke"),
+    swap: boolFlag(ctx.flags, "swap"),
+    targetAppPath: stringFlag(ctx.flags, "target-app"),
+    backupPath: stringFlag(ctx.flags, "backup-path"),
+    progress: boolFlag(ctx.flags, "progress"),
+  });
+  emit(result, ctx.json);
+  return 0;
 }
 
 async function handleRollbackLocal(ctx: CliContext): Promise<number> {
@@ -1195,6 +1263,8 @@ const COMMAND_HANDLERS: Record<string, (ctx: CliContext) => Promise<number>> = {
   ship: handleShip,
   "git-sync": handleGitSync,
   check: handleCheck,
+  gc: handleGc,
+  "rebuild-desktop": handleRebuildDesktop,
   "rollback-local": handleRollbackLocal,
   revert: handleRevert,
 };
