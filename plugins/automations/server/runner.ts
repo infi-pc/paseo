@@ -237,6 +237,30 @@ async function resolveProviderForAgent(
   );
 }
 
+const PREFERRED_AUTO_MODES = ["auto-review", "auto", "acceptEdits"] as const;
+
+async function resolveModeForAgent(
+  paseo: PluginPaseoApi,
+  resolvedProvider: string,
+  explicitModeId: string | undefined,
+): Promise<string | undefined> {
+  const configured = explicitModeId?.trim();
+  if (configured) return configured;
+
+  const providerId = resolvedProvider.split("/")[0]?.trim();
+  if (!providerId) return undefined;
+  try {
+    const res = await paseo.providers.listModes(providerId as never);
+    const modeIds = new Set((res.modes ?? []).map((m) => m.id));
+    for (const candidate of PREFERRED_AUTO_MODES) {
+      if (modeIds.has(candidate)) return candidate;
+    }
+  } catch {
+    // Fall back to provider default if mode catalog lookup fails
+  }
+  return undefined;
+}
+
 async function findProjectIdForRepo(
   paseo: PluginPaseoApi,
   repoPath: string,
@@ -273,6 +297,7 @@ async function spawnAutomationWorkspaceAgent(input: {
     input.provider,
     input.defaultProvider,
   );
+  const resolvedModeId = await resolveModeForAgent(input.paseo, resolvedProvider, input.modeId);
   const projectId = await findProjectIdForRepo(input.paseo, input.rule.repoPath);
   const shortSha = input.targetSha.slice(0, 8);
   const title = `[Auto] ${input.rule.name} (${shortSha})`;
@@ -301,7 +326,7 @@ async function spawnAutomationWorkspaceAgent(input: {
   const agent = await workspace.agents.create({
     config: {
       provider: resolvedProvider,
-      ...(input.modeId?.trim() ? { modeId: input.modeId.trim() } : {}),
+      ...(resolvedModeId ? { modeId: resolvedModeId } : {}),
     },
     title,
     prompt: input.prompt,

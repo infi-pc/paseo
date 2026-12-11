@@ -135,9 +135,11 @@ test("built-in automations plugin enforces SHA deduplication, zero tokens on gre
   await runGit(["push", "origin", "main"], repoPreset);
 
   const capturedPrompts: string[] = [];
+  const capturedModes: Array<string | undefined> = [];
   const fakeClaude = createTestAgentClient("claude", {
-    onStartTurn: (prompt) => {
+    onStartTurn: (prompt, config) => {
       capturedPrompts.push(typeof prompt === "string" ? prompt : JSON.stringify(prompt));
+      capturedModes.push(config.modeId);
     },
   });
 
@@ -352,6 +354,9 @@ test("built-in automations plugin enforces SHA deduplication, zero tokens on gre
     expect(
       capturedPrompts.some((p) => p.includes(shaA3.slice(0, 8)) && p.includes("upstream feature")),
     ).toBe(true);
+    // Spawned automation agents default to auto mode rather than Always Ask
+    expect(capturedModes.length).toBeGreaterThanOrEqual(2);
+    expect(capturedModes.every((mode) => mode === "auto")).toBe(true);
 
     // Run history & live watch events captured all runs
     const history = await callPluginRpc(automationsRunsListRpc, invoke, { limit: 20 });
