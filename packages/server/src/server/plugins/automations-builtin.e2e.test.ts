@@ -313,7 +313,8 @@ test("built-in automations plugin enforces SHA deduplication, zero tokens on gre
     const canaryContent = await fs.readFile(canaryPath, "utf8");
     expect(canaryContent).toMatch(/^[a-f0-9]{40}$/);
 
-    // 4) Agent action workflow (upstream-sync pattern) with seedCurrentSha: skips existing HEAD, fires on new commit
+    // 4) Agent action workflow (upstream-sync pattern) with seedCurrentSha and unset provider:
+    // skips existing HEAD, auto-resolves "provider/model", and fires on new commit
     await callPluginRpc(automationsRuleSaveRpc, invoke, {
       id: "upstream-watch",
       name: "Upstream sync candidate",
@@ -323,7 +324,6 @@ test("built-in automations plugin enforces SHA deduplication, zero tokens on gre
       action: {
         kind: "agent",
         prompt: "Upstream moved to {{shortSha}} on {{ref}}:\n{{diffStat}}",
-        provider: "claude/haiku",
       },
       seedCurrentSha: true,
     });

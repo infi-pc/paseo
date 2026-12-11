@@ -190,20 +190,51 @@ function buildDefaultFailurePrompt(input: {
   ].join("\n");
 }
 
+async function resolveModelForProvider(
+  paseo: PluginPaseoApi,
+  provider: string,
+): Promise<string | null> {
+  try {
+    const res = await paseo.providers.listModels(provider as never);
+    const models = res.models ?? [];
+    const chosen =
+      models.find((m) => m.isDefault && m.isSelectable !== false) ??
+      models.find((m) => m.isSelectable !== false) ??
+      models[0];
+    return chosen ? `${provider}/${chosen.id}` : null;
+  } catch {
+    return null;
+  }
+}
+
 async function resolveProviderForAgent(
   paseo: PluginPaseoApi,
   explicitProvider: string | undefined,
   defaultProvider: string,
 ): Promise<string> {
   const configured = explicitProvider?.trim() || defaultProvider.trim();
-  if (configured) return configured;
+  if (configured.includes("/")) return configured;
 
-  const available = await paseo.providers.listAvailable();
-  const ready = available.providers.find((p) => p.available);
-  if (ready) return ready.provider;
-  const first = available.providers[0];
-  if (first) return first.provider;
-  throw new Error("No available Paseo provider found to spawn automation agent.");
+  const candidates: string[] = [];
+  if (configured) {
+    candidates.push(configured);
+  } else {
+    const available = await paseo.providers.listAvailable();
+    const ready = available.providers.filter((p) => p.available).map((p) => p.provider);
+    const all = available.providers.map((p) => p.provider);
+    candidates.push(...(ready.length > 0 ? ready : all));
+  }
+
+  for (const provider of candidates) {
+    const resolved = await resolveModelForProvider(paseo, provider);
+    if (resolved) return resolved;
+  }
+
+  throw new Error(
+    configured
+      ? `No selectable models found for Paseo provider "${configured}". Specify "provider/model" explicitly.`
+      : "No available Paseo provider/model found to spawn automation agent.",
+  );
 }
 
 async function findProjectIdForRepo(

@@ -121,7 +121,7 @@ export function formatSwapCommand(options: {
   ];
   if (options.workshopHome) {
     lines.push(
-      `PASEO_HOME=${shellQuote(options.workshopHome)} ${shellQuote(path.join(options.targetAppPath, "Contents/Resources/bin/paseo"))} stop || true`,
+      `PASEO_HOME=${shellQuote(options.workshopHome)} ${shellQuote(path.join(options.targetAppPath, "Contents/Resources/bin/paseo"))} daemon stop || true`,
     );
   }
   lines.push(`open ${target}`);
@@ -262,7 +262,7 @@ export async function swapMacAppBundle(options: {
   if (!options.skipLifecycle && process.platform === "darwin") {
     if (options.workshopHome) {
       const paseoBin = path.join(options.targetAppPath, "Contents", "Resources", "bin", "paseo");
-      await execFileAsync(paseoBin, ["stop"], {
+      await execFileAsync(paseoBin, ["daemon", "stop"], {
         env: buildToolEnv({ PASEO_HOME: options.workshopHome }),
       }).catch(() => undefined);
     }

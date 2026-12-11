@@ -293,6 +293,7 @@ describe("paseo-ed rebuild-desktop helpers", () => {
     expect(cmd).toContain("cp -cR");
     expect(cmd).toContain("Paseo Backup.app");
     expect(cmd).toContain("'/tmp/paseo workshop'");
+    expect(cmd).toContain("daemon stop");
 
     await swapMacAppBundle({
       stagedAppPath: staged,
