@@ -2348,6 +2348,7 @@ export class AgentManager {
     if (!store || !this.getToolCallSummarySource(target)) return;
     const scope = { agentId: target.agentId };
     if ((await this.timeline.describe(scope))?.epoch !== target.epoch) return;
+    if (!this.getToolCallSummarySource(target)) return;
     await store.save(target.agentId, target.key, description, filePath);
     const agent = this.agents.get(target.agentId);
     const source = this.getToolCallSummarySource(target);
@@ -2373,6 +2374,7 @@ export class AgentManager {
 
   async getTimeline(id: string): Promise<AgentTimelineItem[]> {
     await this.requireHistory(id);
+    await this.summaryStore?.load(id);
     const rows = await this.timeline.readRows({ agentId: id });
     return rows.map((row) => this.summaryStore?.enrich(id, row.item) ?? row.item);
   }
@@ -2399,6 +2401,7 @@ export class AgentManager {
     options?: AgentTimelineFetchOptions,
   ): Promise<AgentTimelineFetchResult> {
     await this.requireHistory(id);
+    await this.summaryStore?.load(id);
     const page = await this.timeline.fetch({ agentId: id }, options);
     if (this.summaryStore)
       for (const row of page.rows) row.item = this.summaryStore.enrich(id, row.item);
@@ -3066,6 +3069,7 @@ export class AgentManager {
       const completion = await this.timeline.completeRewind(scope, existingHead.rewind.id, {
         publish: (commit) => this.publishRetirement(agentId, commit),
       });
+      await this.retainActiveToolSummaries(agentId);
       if (completion.kind === "unpublished") {
         this.logger.error(
           { err: completion.error, agentId },
@@ -6642,12 +6646,29 @@ export class AgentManager {
     const completion = await this.timeline.completeRewind({ agentId: agent.id }, intentId, {
       publish: (commit) => this.publishRetirement(agent.id, commit),
     });
+    await this.retainActiveToolSummaries(agent.id);
     if (completion.kind === "unpublished") {
       this.logger.error(
         { err: completion.error, agentId: agent.id },
         "Failed to publish committed rewind",
       );
     }
+  }
+
+  // FORK(tool-call-summaries): only prune after the provider's cut is committed,
+  // including rewinds completed during recovery.
+  private async retainActiveToolSummaries(agentId: string): Promise<void> {
+    const store = this.summaryStore;
+    if (!store) return;
+    await store.load(agentId);
+    if (!store.recent(agentId).length) return;
+    const keys = new Set<string>();
+    for (const { item } of await this.timeline.readRows({ agentId })) {
+      if (item.type !== "tool_call") continue;
+      keys.add(toolCallSummaryKey(item, "input"));
+      keys.add(toolCallSummaryKey(item));
+    }
+    await store.retain(agentId, keys);
   }
 
   private async persistRewoundSession(agent: ActiveManagedAgent): Promise<void> {
@@ -6741,6 +6762,7 @@ export class AgentManager {
   async deleteAgentState(agentId: string): Promise<void> {
     this.responseControlSessions.close(agentId);
     this.invalidateSummaries(agentId);
+    await this.summaryStore?.delete(agentId);
     await this.discardRetainedAgentState(agentId);
   }
 

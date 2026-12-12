@@ -10,6 +10,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
+import { useEditableNativeTrigger } from "@/editable/EditableNativeTrigger";
 import { LeftSidebar } from "@/components/left-sidebar";
 import { AddHostProvider } from "@/hosts/add-host";
 import { SidebarCalloutProvider } from "@/contexts/sidebar-callout-context";
@@ -294,6 +295,23 @@ async function mountCompactSidebar(): Promise<HTMLDivElement> {
 }
 
 describe("Phone sidebar top line", () => {
+  it("offers Edit this screen only while the native overlay is available", async () => {
+    const container = await mountCompactSidebar();
+    const trigger = () =>
+      container.querySelector<HTMLElement>('[data-testid="editable-native-trigger"]');
+    expect(trigger()).toBeNull();
+    const openPrompt = vi.fn();
+    try {
+      act(() => useEditableNativeTrigger.setState({ openPrompt, editing: true }));
+      expect(trigger()?.getAttribute("aria-disabled")).toBe("true");
+      act(() => useEditableNativeTrigger.setState({ editing: false }));
+      expect(trigger()?.textContent).toContain("Edit this screen");
+      act(() => trigger()?.click());
+      expect(openPrompt).toHaveBeenCalledOnce();
+    } finally {
+      act(() => useEditableNativeTrigger.setState({ openPrompt: null, editing: false }));
+    }
+  });
   it("renders the top-right inline capsule, keeps pointer close accessible, removes close on touch, and aligns lockup + capsule midlines", async () => {
     const container = await mountCompactSidebar();
 

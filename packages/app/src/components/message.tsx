@@ -1666,6 +1666,35 @@ export const TodoListCard = memo(function TodoListCard({
   );
 });
 
+export function useToolCallSummaryLabel(
+  presentation: ReturnType<typeof buildToolCallPresentation>,
+  status: ToolCallProps["status"],
+  onOpenFilePath?: (path: string) => void,
+) {
+  return useMemo(() => {
+    const input = presentation.inputLabel;
+    if (!input) return undefined;
+    const isLoading = status === "running" || status === "executing";
+    return ({ style, onLayout }: ExpandableBadgeLabelContentProps) => (
+      <ToolCallSummaryLabel
+        inputStyle={isLoading ? style : undefined}
+        onInputLayout={onLayout}
+        input={input}
+        output={isLoading ? undefined : presentation.description}
+        inputFilePath={presentation.inputFilePath}
+        outputFilePath={presentation.outputFilePath}
+        onOpenFilePath={onOpenFilePath}
+      />
+    );
+  }, [
+    presentation.inputLabel,
+    presentation.description,
+    presentation.inputFilePath,
+    presentation.outputFilePath,
+    status,
+    onOpenFilePath,
+  ]);
+}
 interface ExpandableBadgeLabelContentProps {
   style: StyleProp<TextStyle>;
   onLayout?: (event: LayoutChangeEvent) => void;
@@ -2231,31 +2260,7 @@ export const ToolCall = memo(function ToolCall({
     maxDetailHeight,
   ]);
 
-  const summaryLabel = useMemo(() => {
-    const input = presentation.inputLabel;
-    if (!input) return undefined;
-    const isLoading = status === "running" || status === "executing";
-    return ({ style, onLayout }: ExpandableBadgeLabelContentProps) => (
-      <ToolCallSummaryLabel
-        inputStyle={isLoading ? style : undefined}
-        onInputLayout={onLayout}
-        input={input}
-        output={
-          status === "running" || status === "executing" ? undefined : presentation.description
-        }
-        inputFilePath={presentation.inputFilePath}
-        outputFilePath={presentation.outputFilePath}
-        onOpenFilePath={onOpenFilePath}
-      />
-    );
-  }, [
-    presentation.inputLabel,
-    presentation.description,
-    presentation.inputFilePath,
-    presentation.outputFilePath,
-    status,
-    onOpenFilePath,
-  ]);
+  const summaryLabel = useToolCallSummaryLabel(presentation, status, onOpenFilePath);
 
   if (presentation.isPlan && effectiveDetail?.type === "plan") {
     return (

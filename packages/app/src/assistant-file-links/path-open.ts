@@ -89,7 +89,7 @@ export async function resolveInlinePathDestination(input: {
     input.resolveRelativeFiles && client
       ? await resolveMissingNestedRelativeFile({
           target,
-          workspaceRoot,
+          workspaceRoot: input.sourceCwd ?? workspaceRoot,
           getDirectorySuggestions: client.getDirectorySuggestions.bind(client),
         })
       : target;

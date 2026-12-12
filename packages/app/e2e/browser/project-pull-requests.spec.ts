@@ -9,6 +9,7 @@ import {
   expectStartingRefPickerTriggerPr,
 } from "../support/helpers/new-workspace";
 import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
+import { selectSidebarProject } from "../support/helpers/sidebar";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 test("project PR shortcut opens a fullscreen list and hands the selected PR to workspace setup", async ({
@@ -49,6 +50,7 @@ test("project PR shortcut opens a fullscreen list and hands the selected PR to w
   try {
     await gotoAppShell(page, project);
     await waitForSidebarHydration(page);
+    await selectSidebarProject(page, project.projectKey);
     const shortcut = page.getByTestId(`sidebar-project-pull-requests-${project.projectId}`);
     await page
       .getByTestId(`sidebar-project-row-${projectEquivalenceViewKey(project.projectKey)}`)

@@ -610,6 +610,7 @@ function SplitNodeView({
                 onCopyAgentId={onCopyAgentId}
                 onCopyTerminalId={onCopyTerminalId}
                 onReloadAgent={onReloadAgent}
+                onUseAutomaticNaming={onUseAutomaticNaming}
                 onRenameTab={onRenameTab}
                 onCloseTabsToLeft={onCloseTabsToLeft}
                 onCloseTabsToRight={onCloseTabsToRight}

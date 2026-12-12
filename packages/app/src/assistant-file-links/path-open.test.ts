@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { resolveInlinePathOpen } from "./path-open";
+import { resolveInlinePathOpen, resolveInlinePathDestination } from "./path-open";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -66,7 +66,6 @@ it("opens an existing absolute folder outside the workspace without a trailing s
   await writeFile(file, "notes");
 
   const { classifyForResolution } = await import("./resolver");
-  const { resolveInlinePathDestination } = await import("./path-open");
   const client = {
     listDirectory: (cwd: string, requestedPath: string) => {
       const absolute = path.resolve(cwd, requestedPath);
@@ -245,4 +244,27 @@ it("keeps a later selection when an earlier nested-file lookup finishes last", a
   lookup.resolve({ entries: [{ path: "repo-a/schema/x.md", kind: "file" }], error: null });
   await earlier;
   expect(opened).toEqual(["guide.md"]);
+});
+
+it("searches for shortened Markdown paths in the source checkout when displaying a different workspace", async () => {
+  const result = await resolveInlinePathDestination({
+    target: { raw: "schema/x.md", path: "/source/schema/x.md", lineStart: 2 },
+    sourceCwd: "/source",
+    workspaceRoot: "/display",
+    resolveRelativeFiles: true,
+    client: {
+      listDirectory: async () => [],
+      getDirectorySuggestions: async ({ cwd, query }) => ({
+        entries:
+          cwd === "/source" && query === "schema/x.md"
+            ? [{ kind: "file", path: "pkg/schema/x.md" }]
+            : [],
+        error: null,
+      }),
+    },
+  });
+  expect(result).toEqual({
+    kind: "file",
+    location: { path: "/source/pkg/schema/x.md", lineStart: 2 },
+  });
 });

@@ -70,6 +70,15 @@ describe("tool-call summary persistence", () => {
       metadata: { "paseo.toolCallSummary": null, "paseo.toolCallInputSummary": null },
     });
   });
+  it("does not recreate a removed file during late result cleanup", async () => {
+    const { dir, store } = await setup();
+    const save = store.save("agent", "pending", "A pending result");
+    const deletion = store.delete("agent");
+    await Promise.all([save, deletion]);
+    await store.remove("agent", "pending");
+    expect(store.recent("agent")).toEqual([]);
+    await expect(fs.stat(path.join(dir, "agent.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
   it("serializes concurrent writes and removes discarded history", async () => {
     const { store } = await setup();
     await Promise.all([store.save("agent", "one", "One."), store.save("agent", "two", "Two.")]);

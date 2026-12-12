@@ -1,3 +1,4 @@
+import { isWeb } from "@/constants/platform";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -263,7 +264,7 @@ function PullRequestRow({
     <PressHighlight
       style={rowStyle}
       onPress={select}
-      accessibilityRole="button"
+      accessibilityRole={isWeb ? undefined : "button"}
       accessibilityLabel={t("projectPullRequests.start", {
         number: item.number,
         title: item.title,

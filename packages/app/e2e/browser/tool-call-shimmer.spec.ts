@@ -114,7 +114,7 @@ test("a summary label keeps its running shimmer and file action", async ({ page 
     );
     const badge = page.getByTestId("tool-call-badge").filter({ visible: true }).first();
     await expect(badge.getByTestId("tool-call-input-label").first()).toHaveText("Read README.md");
-    await expect(badge.locator('[style*="paseo-toolcall-shimmer"]')).not.toHaveCount(0);
+    await expect(badge.getByTestId("label-shimmer")).toBeVisible();
     const shimmer = await readShimmerEvidence(badge);
     expect(shimmer.label).toBe("Read README.md");
     expect(shimmer.renderedWidth).toBeGreaterThan(0);
@@ -127,7 +127,7 @@ test("a summary label keeps its running shimmer and file action", async ({ page 
       .first()
       .click({ position: { x: 12, y: 13 } });
     await expect(badge).toBeVisible();
-    await expect(badge.locator('[style*="paseo-toolcall-shimmer"]')).toHaveCount(0);
+    await expect(badge.getByTestId("label-shimmer")).toHaveCount(0);
     await badge.hover();
     await expect(badge.getByTestId("tool-call-open-file")).toBeVisible();
   } finally {

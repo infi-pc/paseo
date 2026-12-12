@@ -5,7 +5,7 @@ import { StyleSheet } from "react-native-unistyles";
 import type { ToolCallDetail } from "@getpaseo/protocol/agent-types";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
 import { IndentRail } from "@/components/indent-rail";
-import { ExpandableBadge } from "@/components/message";
+import { ExpandableBadge, useToolCallSummaryLabel } from "@/components/message";
 import { ToolCallDetailsContent } from "@/components/tool-call-details";
 import { useToolCallSheet } from "@/components/tool-call-sheet";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -78,11 +78,13 @@ function resolveBadgeDisplay(input: {
   aggregateSummary: string;
   loneDescriptor: ReturnType<typeof getLoneItemDescriptor>;
   lonePresentation: ReturnType<typeof buildToolCallPresentation>;
+  summaryLabel: ReturnType<typeof useToolCallSummaryLabel>;
 }) {
   if (input.group) {
     return {
       testID: "tool-call-group",
       label: input.aggregateSummary,
+      labelContent: undefined,
       secondaryLabel: undefined,
       icon: Wrench,
       isLoading: input.group.isLoading,
@@ -92,8 +94,9 @@ function resolveBadgeDisplay(input: {
   }
   return {
     testID: "tool-call-badge",
-    label: input.lonePresentation.displayName,
-    secondaryLabel: input.lonePresentation.summary,
+    labelContent: input.summaryLabel,
+    label: input.lonePresentation.inputLabel ?? input.lonePresentation.displayName,
+    secondaryLabel: input.lonePresentation.inputLabel ? undefined : input.lonePresentation.summary,
     icon: input.lonePresentation.icon,
     isLoading:
       input.loneDescriptor.status === "running" || input.loneDescriptor.status === "executing",
@@ -220,6 +223,7 @@ export const ToolCallRunRow = memo(function ToolCallRunRow({
         mcp: loneDescriptor.mcp,
         displayName: lonePresentation.displayName,
         summary: lonePresentation.summary,
+        description: lonePresentation.description,
         detail: lonePresentation.detail,
         errorText: lonePresentation.errorText,
         icon: lonePresentation.icon,
@@ -236,6 +240,7 @@ export const ToolCallRunRow = memo(function ToolCallRunRow({
     isGrouped,
     loneDescriptor.mcp,
     loneDescriptor.toolName,
+    lonePresentation.description,
     lonePresentation.detail,
     lonePresentation.displayName,
     lonePresentation.errorText,
@@ -273,6 +278,7 @@ export const ToolCallRunRow = memo(function ToolCallRunRow({
       <ToolCallDetailsContent
         toolName={loneDescriptor.toolName}
         mcp={loneDescriptor.mcp}
+        description={lonePresentation.description}
         detail={lonePresentation.detail}
         errorText={lonePresentation.errorText}
         maxHeight={TOOL_CALL_RUN_DETAIL_MAX_HEIGHT}
@@ -286,13 +292,20 @@ export const ToolCallRunRow = memo(function ToolCallRunRow({
     latestCallId,
     loneDescriptor.mcp,
     loneDescriptor.toolName,
+    lonePresentation.description,
     lonePresentation.detail,
     lonePresentation.errorText,
     lonePresentation.isLoadingDetails,
     shouldRenderInline,
   ]);
 
+  const summaryLabel = useToolCallSummaryLabel(
+    lonePresentation,
+    loneDescriptor.status,
+    onOpenFilePath,
+  );
   const badge = resolveBadgeDisplay({
+    summaryLabel,
     group,
     aggregateSummary,
     loneDescriptor,
@@ -303,6 +316,7 @@ export const ToolCallRunRow = memo(function ToolCallRunRow({
     <>
       <ExpandableBadge
         testID={badge.testID}
+        labelContent={badge.labelContent}
         label={badge.label}
         secondaryLabel={badge.secondaryLabel}
         icon={badge.icon}

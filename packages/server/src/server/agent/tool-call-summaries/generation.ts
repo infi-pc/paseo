@@ -58,9 +58,8 @@ export class AgentSummaryGenerator implements SummaryGenerator {
   constructor(private readonly options: GenerationOptions) {}
 
   private async context(source: ManagedAgent): Promise<string> {
-    const latestPrompt = (await this.options.manager.getTimeline(source.id)).findLast(
-      (item) => item.type === "user_message",
-    );
+    const { rows } = await this.options.manager.getTimelinePrompts(source.id);
+    const latestPrompt = rows.at(-1)?.item;
     const context = {
       title: source.config.title,
       latestUserRequest: latestPrompt?.type === "user_message" ? latestPrompt.text : "",

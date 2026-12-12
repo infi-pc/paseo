@@ -8,6 +8,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ToolCallSummaryStore } from "./tool-call-summaries/store.js";
 import { AgentStorage } from "./agent-storage.js";
 import { resolveAgentPrompt } from "./prompt-attachments.js";
 import { createIdleRuntimeCleanup } from "./idle-runtime-cleanup/index.js";
@@ -495,12 +496,14 @@ async function withRewindAgent(
     messages: () => Promise<string[]>;
   }) => Promise<void>,
   options: Parameters<typeof createRewindProviderHarness>[0] = {},
+  toolCallSummaryStore?: ToolCallSummaryStore,
 ) {
   const harness = createRewindProviderHarness(options);
   const logger = createTestLogger();
   const registry = new PluginAgentClientRegistry(logger);
   registry.replace([harness.registration]);
   const manager = new AgentManager({
+    toolCallSummaryStore,
     logger,
     clients: registry.clients(),
     providerDefinitions: registry.definitions(),
@@ -525,6 +528,27 @@ async function withRewindAgent(
     await registry.shutdown();
   }
 }
+
+test("only a committed conversation rewind removes obsolete summaries", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rewind-summaries-"));
+  const store = new ToolCallSummaryStore(dir, createTestLogger());
+  try {
+    await withRewindAgent(
+      async ({ manager, agentId }) => {
+        await store.save(agentId, "orphan", "Retired output");
+        await manager.rewind(agentId, "client-B", "files");
+        await expect(manager.rewind(agentId, "missing", "conversation")).rejects.toThrow();
+        expect(store.recent(agentId)).toEqual(["Retired output"]);
+        await manager.rewind(agentId, "client-B", "conversation");
+        expect(store.recent(agentId)).toEqual([]);
+      },
+      {},
+      store,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test("conversation rewind discards withdrawn plugin turns before and after a replacement prompt", async () => {
   await withRewindAgent(async ({ manager, agentId, nativeMessages, messages }) => {

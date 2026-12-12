@@ -4,7 +4,12 @@ import { gotoWorkspace, clickNewTerminal } from "../support/helpers/launcher";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { getServerId } from "../support/helpers/server-id";
-import { selectSidebarInbox, selectSidebarProject } from "../support/helpers/sidebar";
+import { createMockIdleAgent } from "../support/helpers/archive-tab";
+import {
+  openSidebarDisplayPage,
+  selectSidebarInbox,
+  selectSidebarProject,
+} from "../support/helpers/sidebar";
 
 function workspaceRow(page: Page, workspaceId: string) {
   return page.getByTestId(`sidebar-workspace-row-${getServerId()}:${workspaceId}`);
@@ -110,5 +115,36 @@ test("Inbox keeps projects distinguishable and shows each workspace's own status
   } finally {
     await active.cleanup();
     await idle.cleanup();
+  }
+});
+
+test("status expander reveals existing session", async ({ page }) => {
+  const w = await seedWorkspace({ repoPrefix: "review-group-" });
+  try {
+    const agent = await createMockIdleAgent(w.client, {
+      cwd: w.repoPath,
+      workspaceId: w.workspaceId,
+      title: "Review grouping",
+    });
+    await gotoAppShell(page, w);
+    await selectSidebarInbox(page);
+    const chat = page.getByTestId("sidebar-session-" + getServerId() + "-" + agent.id);
+    await expect(chat).toBeVisible();
+    await openSidebarDisplayPage(page, "sidebar-display-show");
+    await page.getByTestId("sidebar-display-grouping").click();
+    await page.getByTestId("sidebar-grouping-status").click();
+    await expect(page.getByTestId("sidebar-status-list-scroll")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await workspaceRow(page, w.workspaceId).hover();
+    const toggle = page.getByTestId(
+      "sidebar-sessions-toggle-" + getServerId() + ":" + w.workspaceId + "-status",
+    );
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(chat).toBeVisible();
+    await toggle.click();
+    await expect(chat).toHaveCount(0);
+  } finally {
+    await w.cleanup();
   }
 });

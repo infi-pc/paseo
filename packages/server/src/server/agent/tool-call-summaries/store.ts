@@ -118,6 +118,7 @@ export class ToolCallSummaryStore {
 
   async remove(agentId: string, key: string): Promise<void> {
     await this.mutate(agentId, (entries) => {
+      if (!Object.hasOwn(entries, key)) return entries;
       const next = { ...entries };
       delete next[key];
       return next;
@@ -125,9 +126,11 @@ export class ToolCallSummaryStore {
   }
 
   private async mutate(agentId: string, update: (entries: Entries) => Entries): Promise<void> {
-    await this.load(agentId);
     const task = (this.writes.get(agentId) ?? Promise.resolve()).then(async () => {
-      const next = update(this.entries.get(agentId) ?? {});
+      await this.load(agentId);
+      const current = this.entries.get(agentId) ?? {};
+      const next = update(current);
+      if (current === next) return;
       await fs.mkdir(this.directory, { recursive: true });
       await writeJsonFileAtomic(this.filename(agentId), next);
       this.entries.set(agentId, next);
@@ -148,8 +151,8 @@ export class ToolCallSummaryStore {
   }
 
   async delete(agentId: string): Promise<void> {
-    await this.load(agentId);
     const task = (this.writes.get(agentId) ?? Promise.resolve()).then(async () => {
+      await this.load(agentId);
       await fs.rm(this.filename(agentId), { force: true });
       this.entries.delete(agentId);
       return;

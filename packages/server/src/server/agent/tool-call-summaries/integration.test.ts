@@ -6,6 +6,8 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import pino from "pino";
+import { openDaemonDatabase } from "../../database/index.js";
+import { createStoredAgentTimeline, timelineSchema } from "../timeline/index.js";
 import { AgentManager, type AgentManagerEvent } from "../agent-manager.js";
 import { createTestAgentClient } from "../../test-utils/fake-agent-client.js";
 import { projectTimelineRows } from "../timeline-projection.js";
@@ -213,6 +215,61 @@ describe("tool-call descriptions in the real manager", () => {
     );
   });
 
+  it("restores both labels without a provider session and removes them on permanent deletion", async () => {
+    const { dir, logger, client, store } = await setup();
+    const db = openDaemonDatabase({
+      path: path.join(dir, "history.db"),
+      modules: [timelineSchema],
+      logger,
+    });
+    const timeline = createStoredAgentTimeline(db);
+    cleanup.push(async () => {
+      await timeline.close();
+      db.close();
+    });
+    const targets: ToolCallSummaryTarget[] = [];
+    const manager = new AgentManager({
+      clients: { codex: client },
+      logger,
+      timeline,
+      toolCallSummaryStore: store,
+      onToolCallSummaryRequested: (target) => targets.push(target),
+    });
+    const { id } = await manager.createAgent(
+      { provider: "codex", cwd: dir, modeId: "full-access" },
+      undefined,
+      { workspaceId: undefined },
+    );
+    await manager.runAgent(id, "echo hello");
+    for (const target of targets)
+      await manager.applyToolCallSummary(
+        target,
+        target.phase === "input" ? "Run greeting" : "Greeting output",
+      );
+    await manager.closeAgent(id);
+    const cold = new ToolCallSummaryStore(path.join(dir, "summaries"), logger);
+    const restored = new AgentManager({
+      clients: { codex: client },
+      logger,
+      timeline,
+      toolCallSummaryStore: cold,
+    });
+    const [page, full] = await Promise.all([restored.fetchTimeline(id), restored.getTimeline(id)]);
+    expect(restored.getAgent(id)).toBeNull();
+    for (const items of [page.rows.map((row) => row.item), full]) {
+      const tool = items.find((item) => item.type === "tool_call");
+      expect(tool?.metadata).toMatchObject({
+        "paseo.toolCallInputSummary": { description: "Run greeting" },
+        "paseo.toolCallSummary": { description: "Greeting output" },
+      });
+    }
+    await restored.deleteAgentState(id);
+    expect(cold.recent(id)).toEqual([]);
+    await expect(fs.stat(path.join(dir, "summaries", id + ".json"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
   it("reattaches saved descriptions after restart without scheduling history", async () => {
     const { manager, targets, source, dir, logger, client } = await setup();
     await manager.applyToolCallSummary(targets[0], "Printed a greeting.");
@@ -279,6 +336,7 @@ describe("tool-call descriptions in the real manager", () => {
     const callSource = manager.getToolCallSummarySource(targets[0]);
     if (!callSource) throw new Error("Missing source");
     const calls = [summaryCall(targets[0].key, callSource)];
+    const fullHistory = vi.spyOn(manager, "getTimeline");
     const activityIds = [];
     for (let index = 0; index < 2; index++) {
       const requestId = manager.backgroundActivity.create({
@@ -290,6 +348,8 @@ describe("tool-call descriptions in the real manager", () => {
       await generator.generate(source.id, calls, 0, new AbortController().signal, requestId);
       manager.backgroundActivity.finish(requestId);
     }
+    expect(fullHistory).not.toHaveBeenCalledWith(source.id);
+    expect(run.mock.calls[0][1]).toContain("echo hello");
     const requests = manager.backgroundActivity.snapshot().requests;
     expect(requests.map((request) => request.id)).toEqual(activityIds);
     expect(requests[0].attempts[0].conversationId).toBe(requests[1].attempts[0].conversationId);

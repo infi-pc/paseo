@@ -1,7 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { create } from "zustand";
 import { Button } from "@/components/ui/button";
-import { isNative } from "@/constants/platform";
 import { useStableEvent } from "@/hooks/use-stable-event";
 
 export const useEditableNativeTrigger = create<{
@@ -17,9 +16,16 @@ export function EditableNativeTrigger({ onOpen }: { onOpen?: () => void }) {
     onOpen?.();
     openPrompt?.();
   });
-  if (!isNative || !openPrompt) return null;
+  // EditableOverlay registers this callback only on enabled native hosts.
+  if (!openPrompt) return null;
   return (
-    <Button size="sm" variant="ghost" onPress={handlePress} disabled={editing}>
+    <Button
+      testID="editable-native-trigger"
+      size="sm"
+      variant="ghost"
+      onPress={handlePress}
+      disabled={editing}
+    >
       {t(editing ? "editable.editing" : "editable.editScreen")}
     </Button>
   );

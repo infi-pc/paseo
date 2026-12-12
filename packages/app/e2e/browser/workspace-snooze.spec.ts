@@ -399,3 +399,64 @@ for (const scenario of ["cancel preserves draft", "finished turn sends immediate
     }
   });
 }
+
+test("manual queue send confirms while snoozed", async ({ page }) => {
+  await configureComposerQueueSend(page);
+  const workspace = await seedWorkspace({ repoPrefix: "snooze-queue-" });
+  let working: string | undefined;
+  try {
+    const agent = await workspace.client.createAgent({
+      provider: "mock",
+      model: "one-minute-stream",
+      modeId: "load-test",
+      cwd: workspace.repoPath,
+      workspaceId: workspace.workspaceId,
+      title: "Queued session",
+      initialPrompt: "Run until canceled",
+    });
+    working = agent.id;
+    await workspace.client.waitForAgentUpsert(
+      agent.id,
+      (snapshot) => snapshot.status === "running",
+    );
+    await gotoAppShell(page, workspace);
+    await selectSidebarInbox(page);
+    await page.getByTestId(`sidebar-session-${getServerId()}-${agent.id}`).click();
+    const composer = composerLocator(page);
+    await composer.fill("Keep this queued draft");
+    await composer.press("Enter");
+
+    const sendNow = page.getByRole("button", { name: "Send queued message now" });
+    await expect(sendNow).toHaveCount(1);
+    await workspace.client.setWorkspaceSnooze(workspace.workspaceId, {
+      mode: "time",
+      wakeAt: new Date(Date.now() + 86400000).toISOString(),
+      timezone: "UTC",
+    });
+    await expect(
+      page
+        .getByTestId("sidebar-section-snoozed")
+        .locator("..")
+        .locator(row(page, workspace.workspaceId)),
+    ).toBeVisible();
+    await page.getByText("Keep this queued draft", { exact: true }).first().hover();
+    await sendNow.click();
+    const dialog = page.getByTestId("snoozed-send-dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByText("Cancel", { exact: true }).click();
+    await expect(sendNow).toHaveCount(1);
+    await page.getByText("Keep this queued draft", { exact: true }).first().hover();
+    await sendNow.click();
+    await dialog.getByText("Keep snoozed and send", { exact: true }).click();
+    await expect(sendNow).toHaveCount(0);
+    await expect(
+      page
+        .getByTestId("sidebar-section-snoozed")
+        .locator("..")
+        .locator(row(page, workspace.workspaceId)),
+    ).toBeVisible();
+  } finally {
+    if (working) await workspace.client.cancelAgent(working);
+    await workspace.cleanup();
+  }
+});

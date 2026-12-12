@@ -403,6 +403,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
             ) : null}
             <View style={styles.railBody}>
               {isCompactLayout ? <SidebarProjectSelector /> : null}
+              {isCompactLayout ? editableTrigger : null}
               {!isCompactLayout ? <DesktopSidebarNavRows onBeforeNavigate={closeSidebar} /> : null}
 
               <SidebarListTopScrimProvider height={desktopTopScrimHeight}>

@@ -1,7 +1,9 @@
+import Animated from "react-native-reanimated";
+import { useStatusPulse } from "@/hooks/use-status-pulse";
 // FORK(workspace-snooze): reveal snooze details under Show all.
 import { WorkspaceSnoozeIndicator } from "@/workspace-snooze/indicator";
 // FORK(inbox-workspaces): fold workspace sessions from the leading icon slot.
-import type { InboxSection } from "@/components/sidebar/navigation/model";
+import type { SessionSection } from "@/components/sidebar/navigation/session-rows";
 import { WorkspaceLeadingSessionToggle } from "@/components/sidebar/navigation/session-rows";
 import { SidebarMergedArchiveAction } from "@/components/sidebar/merged-archive-action.view";
 
@@ -163,7 +165,11 @@ export type SidebarWorkspaceRowSubject = Pick<
   | "heartbeatCount"
   | "prHint"
 > &
-  Partial<Pick<SidebarWorkspaceEntry, "snooze">>;
+  Partial<Pick<SidebarWorkspaceEntry, "snooze" | "statusEnteredAt">>;
+
+function statusTimestamp(workspace: SidebarWorkspaceRowSubject) {
+  return workspace.statusEnteredAt?.getTime();
+}
 
 function shouldShowShortcut(
   selecting: boolean,
@@ -184,7 +190,7 @@ function SessionToggle({
 }: {
   children: ReactNode;
   workspaceKey: string;
-  section?: InboxSection;
+  section?: SessionSection;
   isHovered: boolean;
   isArchived: boolean;
   isSelectionMode: boolean;
@@ -229,7 +235,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   workspace: SidebarWorkspaceRowSubject;
   onArchive?: () => void;
   archiveStatus?: "idle" | "pending" | "success";
-  sessionSection?: InboxSection;
+  sessionSection?: SessionSection;
   hostBadge?: HostBadgeModel | null;
   /** Hoisted rows use their project icon as the leading visual because no project row contains them. */
   leadingProjectName?: string | null;
@@ -282,6 +288,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
         displayName={leadingProjectName}
         projectViewKey={workspace.projectViewKey}
         statusBucket={workspace.statusBucket}
+        statusEnteredAt={statusTimestamp(workspace)}
         backdrop={backdrop}
         loading={isLoading}
         archived={isArchived}
@@ -292,6 +299,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
     leadingVisual = (
       <WorkspaceStatusIndicator
         bucket={workspace.statusBucket}
+        statusEnteredAt={statusTimestamp(workspace)}
         workspaceKind={workspace.workspaceKind}
         loading={isLoading}
         reserveIdleSpace={reserveIdleStatusIndicatorSpace}
@@ -459,19 +467,18 @@ function WorkspaceSelectionCheckbox({
 
 function WorkspaceStatusIndicator({
   bucket,
+  statusEnteredAt,
   workspaceKind,
   loading = false,
   reserveIdleSpace = true,
 }: {
   bucket: SidebarWorkspaceEntry["statusBucket"];
+  statusEnteredAt?: number;
   workspaceKind: SidebarWorkspaceEntry["workspaceKind"];
   loading?: boolean;
   reserveIdleSpace?: boolean;
 }) {
-  // Busy is the only status that moves, and it is the ring rather than a dot for the same
-  // reason it is a dot elsewhere: every status in the sidebar sits in this one slot, so busy
-  // has to fill it without displacing anything. A row starting up and a row working are both
-  // busy, so they share the ring and differ only in testID.
+  const pulseStyle = useStatusPulse(loading ? "running" : bucket, statusEnteredAt);
   if (loading) {
     return (
       <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-loading">
@@ -498,17 +505,23 @@ function WorkspaceStatusIndicator({
 
   if (bucket === "needs_input") {
     return (
-      <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-needs_input">
+      <Animated.View
+        style={[styles.workspaceStatusDot, pulseStyle]}
+        testID="workspace-status-indicator-needs_input"
+      >
         <ThemedCircleAlert size={STATUS_INDICATOR_ALERT_SIZE} uniProps={needsInputColorMapping} />
-      </View>
+      </Animated.View>
     );
   }
 
   if (bucket === "attention") {
     return (
-      <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-attention">
+      <Animated.View
+        style={[styles.workspaceStatusDot, pulseStyle]}
+        testID="workspace-status-indicator-attention"
+      >
         <View style={styles.standaloneStatusDot} />
-      </View>
+      </Animated.View>
     );
   }
 

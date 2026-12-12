@@ -45,6 +45,7 @@ const QUEUE_MAX_HEIGHT = 240;
 const QUEUE_MAX_HEIGHT_COMPACT = 140;
 
 interface ComposerQueueTrackProps {
+  snoozedSend: (send: () => Promise<void>) => Promise<void>;
   serverId: string;
   agentId: string;
   /** The user's send behavior setting. Send now interrupts only when it is `interrupt`; otherwise it steers. */
@@ -58,6 +59,7 @@ interface ComposerQueueTrackProps {
 
 /** The messages the host holds for this agent, in the order it will send them. */
 export function ComposerQueueTrack({
+  snoozedSend,
   serverId,
   agentId,
   sendBehavior,
@@ -117,15 +119,19 @@ export function ComposerQueueTrack({
           }
         });
       };
-      sendQueuedMessageNow({
-        model,
-        messageId,
-        sendBehavior,
-        subscribeDelivered,
-        onMessageSent,
-      }).catch(onError);
+      // FORK(workspace-snooze): only manual promotions need the user's decision.
+      // The queue model checks the current row again after the dialog closes.
+      void snoozedSend(() =>
+        sendQueuedMessageNow({
+          model,
+          messageId,
+          sendBehavior,
+          subscribeDelivered,
+          onMessageSent,
+        }),
+      );
     },
-    [agentId, model, onError, onMessageSent, sendBehavior, serverId],
+    [agentId, model, snoozedSend, onMessageSent, sendBehavior, serverId],
   );
 
   const failedToLoad = queue.status === "error";

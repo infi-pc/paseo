@@ -2668,6 +2668,7 @@ function ComposerContentImpl({
           <View style={inputAreaContentStyle}>
             {!isFullscreen && hasAgent && supportsQueue ? (
               <ComposerQueueTrack
+                snoozedSend={snoozedSend}
                 serverId={serverId}
                 agentId={agentId}
                 sendBehavior={appSettings.sendBehavior}

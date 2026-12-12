@@ -30,7 +30,8 @@ export const SidebarSessionsContext = createContext<
   Pick<ReturnType<typeof useSidebarNavigation>, "sessions" | "sections" | "unreadByProject"> &
     Partial<Pick<ReturnType<typeof useSidebarNavigation>, "rows" | "selectedProject">>
 >({ sessions: new Map(), sections: [], unreadByProject: new Map() });
-export function useWorkspaceSessionDisclosure(workspaceKey: string, section?: InboxSection) {
+export type SessionSection = InboxSection | "status";
+export function useWorkspaceSessionDisclosure(workspaceKey: string, section?: SessionSection) {
   const { sessions } = useContext(SidebarSessionsContext);
   const preferenceKey = `sessions:${section ?? "project"}:${workspaceKey}`;
   const preference = useSidebarCollapsedSectionsStore((state) =>
@@ -39,7 +40,7 @@ export function useWorkspaceSessionDisclosure(workspaceKey: string, section?: In
   const togglePreference = useSidebarCollapsedSectionsStore(
     (state) => state.toggleProjectCollapsed,
   );
-  const expanded = section === undefined ? preference : !preference;
+  const expanded = section === undefined || section === "status" ? preference : !preference;
   const toggle = useCallback(
     () => togglePreference(preferenceKey),
     [togglePreference, preferenceKey],
@@ -56,7 +57,7 @@ export function WorkspaceLeadingSessionToggle({
   children,
 }: {
   workspaceKey: string;
-  section?: InboxSection;
+  section?: SessionSection;
   isHovered: boolean;
   disabled?: boolean;
   children: ReactNode;
@@ -128,7 +129,7 @@ export function WorkspaceSessionRows({
   onPress,
 }: {
   workspace: SidebarWorkspaceEntry;
-  section?: InboxSection;
+  section?: SessionSection;
   onPress?: () => void;
 }) {
   const { t } = useTranslation();

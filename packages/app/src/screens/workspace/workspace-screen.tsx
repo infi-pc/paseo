@@ -3122,6 +3122,7 @@ function WorkspaceScreenContent({
           onCopyAgentId={handleCopyAgentId}
           onCopyTerminalId={handleCopyTerminalId}
           onReloadAgent={handleReloadAgent}
+          onUseAutomaticNaming={onUseAutomaticNaming}
           onRenameTab={handleRenameTab}
           onCloseTab={handleCloseTabById}
           onCloseTabsAbove={actions.closeAbove}
@@ -3141,6 +3142,7 @@ function WorkspaceScreenContent({
       handleCopyAgentId,
       handleCopyTerminalId,
       handleReloadAgent,
+      onUseAutomaticNaming,
       handleRenameTab,
       handleCloseTabById,
     ],
@@ -3373,6 +3375,7 @@ function WorkspaceScreenContent({
               onCopyAgentId={handleCopyAgentId}
               onCopyTerminalId={handleCopyTerminalId}
               onReloadAgent={handleReloadAgent}
+              onUseAutomaticNaming={onUseAutomaticNaming}
               onRenameTab={handleRenameTab}
               onCloseTabsToLeft={handleCloseTabsToLeft}
               onCloseTabsToRight={handleCloseTabsToRight}
@@ -3406,6 +3409,7 @@ function WorkspaceScreenContent({
     handleCopyAgentId,
     handleCopyTerminalId,
     handleReloadAgent,
+    onUseAutomaticNaming,
     handleRenameTab,
     handleCloseTabsToLeft,
     handleCloseTabsToRight,

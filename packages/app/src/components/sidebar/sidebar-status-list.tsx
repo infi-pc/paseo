@@ -1,3 +1,4 @@
+import { WorkspaceSessionRows } from "./navigation/session-rows";
 import { useWorkspaceRowPress } from "../../../modules/paseo-press-feedback";
 import {
   SIDEBAR_CONTENT_END_INSET,
@@ -1064,6 +1065,7 @@ function StatusWorkspaceRowInnerContent({
               testID={`sidebar-workspace-row-${workspace.workspaceKey}`}
             >
               <SidebarWorkspaceRowContent
+                sessionSection="status"
                 workspace={workspace}
                 hostBadge={hostBadge}
                 leadingProjectName={projectName}
@@ -1109,6 +1111,7 @@ function StatusWorkspaceRowInnerContent({
               </SidebarWorkspaceRowContent>
               {feedback}
             </SidebarWorkspaceContextMenu>
+            <WorkspaceSessionRows workspace={workspace} section="status" />
           </View>
         );
       }}
