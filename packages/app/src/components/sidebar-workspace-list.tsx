@@ -2091,13 +2091,10 @@ export function SidebarWorkspaceList({
 
   const content = flatRows ? (
     <SidebarFlatWorkspaceList
-      flatRows={flatRows}
       projectIconByProjectViewKey={projectIconByProjectViewKey}
       shortcutIndexByWorkspaceKey={shortcutIndexByWorkspaceKey}
       onWorkspacePress={onWorkspacePress}
       hostBadgeByServerId={hostBadgeByServerId}
-      supportsPinningByServerId={supportsPinningByServerId}
-      onToggleWorkspacePin={onToggleWorkspacePin}
       listHeaderComponent={leading}
     />
   ) : (

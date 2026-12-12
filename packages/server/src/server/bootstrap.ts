@@ -1,3 +1,4 @@
+import { sessionSnoozeRegistry } from "./workspace-snooze/session-registry.js";
 import { WorkspaceStatusSnoozeChecker } from "./workspace-snooze/status.js";
 import { linearService } from "../services/linear-service.js";
 import { WorkspaceSnoozeService } from "./workspace-snooze/service.js";
@@ -1201,6 +1202,7 @@ async function assemblePaseoDaemon({
     agentStorage,
   );
   await agentStorage.initialize();
+  await initializeInbox(agentStorage, workspaceRegistry);
   const restartRecovery = createRestartRecovery({
     storage: agentStorage,
     settings: () => ({
@@ -1634,13 +1636,11 @@ async function assemblePaseoDaemon({
   };
   // FORK(workspace-snooze): workspace scheduling uses internal agent runs.
   const workspaceSnoozeService = new WorkspaceSnoozeService({
-    registry: workspaceRegistry,
+    registry: sessionSnoozeRegistry(agentManager, agentStorage, workspaceRegistry),
+    workspaceRegistry,
     logger,
     check: createWorkspaceSnoozeChecker(agentManager, providerSnapshotManager),
-    hasPendingPermission: (workspaceId) =>
-      agentManager
-        .listAgents()
-        .some((agent) => agent.workspaceId === workspaceId && agent.pendingPermissions.size > 0),
+    hasPendingPermission: (agentId) => agentManager.hasInboxPermission(agentId),
     statusChecker: resolveWorkspaceStatusSnoozeChecker(dependencies, {
       github,
       linear: linearService,
@@ -1654,6 +1654,7 @@ async function assemblePaseoDaemon({
         workspace.title ?? workspace.displayName,
         reason,
         id,
+        workspace.agentId,
       );
     },
   });
@@ -2511,4 +2512,30 @@ export function connectIdleRuntimeCleanupConfig(
 ): () => void {
   cleanup.setEnabled(store.get().idleRuntimeCleanup !== false);
   return store.onFieldChange("idleRuntimeCleanup", (value) => cleanup.setEnabled(value !== false));
+}
+
+async function initializeInbox(
+  agentStorage: AgentStorage,
+  workspaceRegistry: FileBackedWorkspaceRegistry,
+) {
+  // FORK(session-inbox): freeze the old visibility window once. Reading and aging never hide work again.
+  const cutoff = Date.now() - 48 * 3600_000;
+  for (const record of await agentStorage.listActive()) {
+    if (record.inbox || record.internal) continue;
+    const old = Date.parse(record.lastActivityAt ?? record.updatedAt) < cutoff;
+    await agentStorage.upsert({
+      ...record,
+      inbox: {
+        state:
+          old && !record.requiresAttention && record.lastStatus !== "running" ? "done" : "active",
+      },
+    });
+  }
+  for (const workspace of await workspaceRegistry.listAll()) {
+    if (workspace.snooze)
+      await workspaceRegistry.update(workspace.workspaceId, (current) => ({
+        ...current,
+        snooze: null,
+      }));
+  }
 }

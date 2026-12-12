@@ -14,7 +14,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { getDeviceTimeZone } from "@/utils/device-timezone";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { useWorkspaceFields } from "@/stores/session-store-hooks";
+import { useInboxAction } from "./actions";
 import {
   calendarDays,
   dateText,
@@ -33,7 +33,7 @@ export function WorkspaceSnoozeHost() {
       <SnoozedSendDialog />
       {target ? (
         <SnoozeDialog
-          key={`${target.serverId}:${target.workspaceId}`}
+          key={`${target.serverId}:${target.agentIds.join(",")}`}
           target={target}
           onClose={close}
         />
@@ -42,6 +42,7 @@ export function WorkspaceSnoozeHost() {
   );
 }
 function useSnoozeForm(target: SnoozeTarget, onClose: () => void) {
+  const act = useInboxAction(target.serverId);
   const [model] = useState(() =>
     openSnoozeForm({
       snooze: target.snooze,
@@ -49,19 +50,26 @@ function useSnoozeForm(target: SnoozeTarget, onClose: () => void) {
       now: () => new Date(),
       saved: onClose,
       save: async (input) => {
-        const client = getHostRuntimeStore().getClient(target.serverId);
-        if (!client) throw new Error("Host disconnected");
-        await client.setWorkspaceSnooze(target.workspaceId, input);
+        await act(
+          target.agentIds,
+          input
+            ? { kind: "snooze", config: input }
+            : { kind: "restore", expectedSnoozeId: target.snooze?.id },
+          !target.snooze,
+        );
       },
       discover: async () => {
         const client = getHostRuntimeStore().getClient(target.serverId);
         if (!client) throw new Error("Host disconnected");
-        return client.discoverWorkspaceStatusSnooze(target.workspaceId);
+        return client.discoverWorkspaceStatusSnooze(
+          target.workspaceId,
+          target.agentIds.length === 1 ? target.agentIds[0] : undefined,
+        );
       },
       check: async () => {
         const client = getHostRuntimeStore().getClient(target.serverId);
         if (!client) throw new Error("Host disconnected");
-        await client.checkWorkspaceSnooze(target.workspaceId);
+        await client.updateSessionInbox(target.agentIds[0], { kind: "check" });
       },
     }),
   );
@@ -75,24 +83,20 @@ function SnoozeDialog({ target, onClose }: { target: SnoozeTarget; onClose: () =
   const { t } = useTranslation();
   const size = useIsCompactFormFactor() ? "md" : "sm";
   const model = useSnoozeForm(target, onClose);
-  // COMPAT(statusSnoozing): added in v0.11, remove gate after 2027-04-06.
   const statusSupported = useSessionStore(
-    (store) =>
-      store.sessions[target.serverId]?.serverInfo?.features?.workspaceStatusSnoozing === true,
+    (store) => store.sessions[target.serverId]?.serverInfo?.features?.sessionInbox === true,
   );
-  const deadlinesSupported = useSessionStore(
-    (store) =>
-      store.sessions[target.serverId]?.serverInfo?.features?.workspaceSnoozeDeadlines === true,
-  );
+  const deadlinesSupported = statusSupported;
   const state = useSyncExternalStore(model.subscribe, model.getState);
-  const latest = useWorkspaceFields(target.serverId, target.workspaceId, (workspace) => ({
-    snooze: workspace.snooze,
-  }));
+  const latest = useSessionStore(
+    (store) => store.sessions[target.serverId]?.agents.get(target.agentIds[0])?.inbox,
+  );
+  const reminder = latest?.state === "snoozed" ? latest.snooze : null;
   const [openedAt] = useState(() => new Date());
-  const presets: Exclude<TimePreset, "custom">[] = ["hour", "day", "tomorrow", "monday"];
+  const presets = timePresets(openedAt);
   const seen = new Set<number>();
-  const lastCheck = latest?.snooze?.lastCheck;
-  const nextCheckAt = latest?.snooze?.nextCheckAt;
+  const lastCheck = reminder?.lastCheck;
+  const nextCheckAt = reminder?.nextCheckAt;
   const close = useCallback(() => {
     if (!state.pending) onClose();
   }, [state.pending, onClose]);
@@ -108,10 +112,10 @@ function SnoozeDialog({ target, onClose }: { target: SnoozeTarget; onClose: () =
   );
   const header = useMemo(
     () => ({
-      title: t("workspaceSnooze.title"),
+      title: t(target.agentIds.length > 1 ? "inboxSections.bulkSnooze" : "workspaceSnooze.title"),
       subtitle: <SheetHeaderSubtitle text={target.name} />,
     }),
-    [t, target.name],
+    [t, target.name, target.agentIds.length],
   );
   const footer = useMemo(
     () => (
@@ -421,4 +425,10 @@ function CalendarDay({
       {String(Number(date.slice(-2)))}
     </Button>
   );
+}
+
+function timePresets(now: Date): Exclude<TimePreset, "custom">[] {
+  return now.getHours() < 18
+    ? ["hour", "later", "tomorrow", "monday"]
+    : ["hour", "tomorrow", "monday"];
 }

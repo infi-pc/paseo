@@ -2768,7 +2768,7 @@ export class VoiceAssistantWebSocketServer {
         // FORK(workspace-snooze): advertise the scheduler capability.
         ...(this.workspaceSnoozeService
           ? {
-              workspaceSnoozing: true,
+              sessionInbox: true,
               workspaceStatusSnoozing: true,
               workspaceSnoozeDeadlines: true,
             }
@@ -3855,6 +3855,7 @@ export class VoiceAssistantWebSocketServer {
     name: string,
     body: string,
     id: string,
+    agentId?: string,
   ): Promise<void> {
     const entries = [...this.sessions].filter(
       ([ws, connection]) =>
@@ -3875,7 +3876,7 @@ export class VoiceAssistantWebSocketServer {
         .send({
           title,
           body,
-          data: { serverId: this.serverId, workspaceId, snoozeId: id },
+          data: { serverId: this.serverId, workspaceId, agentId, snoozeId: id },
         })
         .catch((err) => {
           this.logger.warn({ err, workspaceId }, "Failed to send workspace wake notification");
@@ -3888,24 +3889,13 @@ export class VoiceAssistantWebSocketServer {
           id,
           serverId: this.serverId,
           workspaceId,
+          agentId,
           title,
           body,
           shouldNotify: index === plan.inAppRecipientIndex,
         },
       });
     }
-  }
-
-  private async agentAttentionMuted(workspaceId: string, reason: string): Promise<boolean> {
-    // Persist before the permission alert, without a separate wake notification.
-    if (reason === "permission") {
-      await this.workspaceRegistry.update(workspaceId, (workspace) =>
-        workspace.snooze
-          ? { ...workspace, snooze: null, updatedAt: new Date().toISOString() }
-          : workspace,
-      );
-    }
-    return Boolean((await this.workspaceRegistry.get(workspaceId))?.snooze);
   }
 
   private async attentionMessage(params: AgentAttentionEvent) {
@@ -3919,7 +3909,7 @@ export class VoiceAssistantWebSocketServer {
       return;
     }
     if (agent.internal) return;
-    const muted = await this.agentAttentionMuted(agent.workspaceId, params.reason);
+    const muted = agent.inbox?.state === "snoozed";
     const clientEntries: Array<{
       ws: WebSocketLike;
       state: ClientPresenceState;
@@ -4066,9 +4056,6 @@ export class VoiceAssistantWebSocketServer {
     terminalName: string;
     reason: TerminalAttentionReason;
   }): Promise<void> {
-    const muted = Boolean(
-      params.workspaceId && (await this.workspaceRegistry.get(params.workspaceId))?.snooze,
-    );
     const clientEntries: Array<{
       ws: WebSocketLike;
       state: ClientPresenceState;
@@ -4110,7 +4097,7 @@ export class VoiceAssistantWebSocketServer {
 
     const { title, body } = this.terminalAttentionCopy(params, workspaceId);
 
-    if (!muted && plan.shouldPush) {
+    if (plan.shouldPush) {
       void this.pushNotificationSender
         .send(
           {
@@ -4135,7 +4122,6 @@ export class VoiceAssistantWebSocketServer {
 
     for (const { ws } of clientEntries) {
       const shouldNotify =
-        !muted &&
         plan.inAppRecipientIndex !== null &&
         notificationEntries[plan.inAppRecipientIndex]?.ws === ws;
       const message = wrapSessionMessage({

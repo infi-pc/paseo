@@ -2,24 +2,18 @@ import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { create } from "zustand";
 
 interface SidebarNavigationState {
+  showDone: boolean;
+  toggleDone: () => void;
   projectKey: string | null;
-  inboxVisit: number;
   selectProject: (key: string | null) => void;
 }
 
 // A new app session opens Inbox. Switching projects never changes the open workspace.
 export const useSidebarNavigationStore = create<SidebarNavigationState>((set) => ({
   projectKey: null,
-  inboxVisit: 0,
-  selectProject: (projectKey) =>
-    set((state) =>
-      projectKey === state.projectKey
-        ? state
-        : {
-            projectKey,
-            inboxVisit: state.inboxVisit + 1,
-          },
-    ),
+  showDone: false,
+  toggleDone: () => set((s) => ({ showDone: !s.showDone })),
+  selectProject: (projectKey) => set({ projectKey }),
 }));
 
 // Only an explicit rail or picker choice exits status grouping. Following the

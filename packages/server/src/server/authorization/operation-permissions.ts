@@ -261,6 +261,7 @@ const INBOUND_PERMISSION = {
   // FORK(workspace-snooze): background checks require automation management.
   "workspace.snooze.status.discover.request": "automation.manage",
   "workspace.snooze.status.set.request": "automation.manage",
+  "agent.inbox.update.request": "automation.manage",
   "workspace.snooze.set.request": "automation.manage",
   "workspace.snooze.check.request": "automation.manage",
   "agent.metadata.update.request": "workspace.write",
@@ -559,6 +560,7 @@ const OUTBOUND_PERMISSION = {
   "workspace.label.update.response": "workspace.manage",
   "workspace.snooze.status.discover.response": "automation.manage",
   "workspace.snooze.status.set.response": "automation.manage",
+  "agent.inbox.update.response": "automation.manage",
   "workspace.snooze.set.response": "automation.manage",
   "workspace.snooze.check.response": "automation.manage",
   // FORK(workspace-snooze): wake events disclose workspace state.

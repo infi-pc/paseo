@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { WorkspaceSnoozeSchema } from "./workspace-snooze.js";
+import { WorkspaceSnoozeSchema, WorkspaceSnoozeInputSchema } from "./workspace-snooze.js";
 
 export const StatusWatchTargetSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -27,6 +27,38 @@ export const StatusSnoozeSchema = WorkspaceSnoozeSchema.extend({
   baseline: z.array(StatusWatchSnapshotSchema).min(1).max(50),
 });
 export const AnyWorkspaceSnoozeSchema = z.union([WorkspaceSnoozeSchema, StatusSnoozeSchema]);
+// FORK(session-inbox): a reminder is owned by one root conversation.
+export const SessionInboxSchema = z.discriminatedUnion("state", [
+  z.object({
+    state: z.literal("active"),
+    resurfacedAt: z.string().datetime().optional(),
+    reminder: z.boolean().optional(),
+  }),
+  z.object({ state: z.literal("done") }),
+  z.object({ state: z.literal("snoozed"), snooze: AnyWorkspaceSnoozeSchema }),
+]);
+export type SessionInbox = z.infer<typeof SessionInboxSchema>;
+export const SessionInboxRequestSchema = z.object({
+  type: z.literal("agent.inbox.update.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  action: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("done") }),
+    z.object({ kind: z.literal("restore"), expectedSnoozeId: z.string().optional() }),
+    z.object({ kind: z.literal("read") }),
+    z.object({ kind: z.literal("unread") }),
+    z.object({ kind: z.literal("check") }),
+    z.object({
+      kind: z.literal("snooze"),
+      config: z.union([WorkspaceSnoozeInputSchema, StatusSnoozeInputSchema]),
+    }),
+  ]),
+});
+export type SessionInboxAction = z.infer<typeof SessionInboxRequestSchema>["action"];
+export const SessionInboxResponseSchema = z.object({
+  type: z.literal("agent.inbox.update.response"),
+  payload: z.object({ requestId: z.string(), error: z.string().nullable() }),
+});
 export type StatusWatchTarget = z.infer<typeof StatusWatchTargetSchema>;
 export type StatusWatchSnapshot = z.infer<typeof StatusWatchSnapshotSchema>;
 export type StatusSnoozeInput = z.infer<typeof StatusSnoozeInputSchema>;
@@ -41,6 +73,7 @@ export function isStatusSnooze(
 
 export const StatusSnoozeDiscoverRequestSchema = z.object({
   type: z.literal("workspace.snooze.status.discover.request"),
+  agentId: z.string().optional(),
   requestId: z.string(),
   workspaceId: z.string(),
 });

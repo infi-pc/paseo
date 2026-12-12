@@ -14,17 +14,24 @@ import {
 } from "@getpaseo/protocol/workspace-snooze";
 import type { WorkspaceRegistry, PersistedWorkspaceRecord } from "../workspace-registry.js";
 
+type Target = PersistedWorkspaceRecord & { agentId?: string };
+function key(target: Target) {
+  return target.agentId ?? target.workspaceId;
+}
 interface Options {
-  registry: WorkspaceRegistry;
+  registry: Pick<WorkspaceRegistry, "get" | "listActive" | "update"> & {
+    subscribeSnoozeChanges?: (listener: (agentId: string, revision?: string) => void) => () => void;
+  };
+  workspaceRegistry?: Pick<WorkspaceRegistry, "get">;
   statusChecker?: Pick<WorkspaceStatusSnoozeChecker, "discover" | "capture" | "check">;
   logger: Logger;
   check: (
     workspace: PersistedWorkspaceRecord,
     signal: AbortSignal,
   ) => Promise<WorkspaceSnoozeResult>;
-  wake: (workspace: PersistedWorkspaceRecord, reason: string, snoozeId: string) => Promise<void>;
+  wake: (workspace: Target, reason: string, snoozeId: string) => Promise<void>;
   now?: () => number;
-  hasPendingPermission?: (workspaceId: string) => boolean;
+  hasPendingPermission?: (agentId: string) => boolean;
 }
 
 /** The registry is authoritative; helper sessions and timers are disposable. */
@@ -32,7 +39,7 @@ export class WorkspaceSnoozeService {
   private timer: ReturnType<typeof setInterval> | null = null;
   private unsubscribe: (() => void) | undefined;
   private active: {
-    workspaceId: string;
+    agentId: string;
     snoozeId: string;
     controller: AbortController;
     task: Promise<void>;
@@ -51,18 +58,13 @@ export class WorkspaceSnoozeService {
   start(): void {
     if (this.timer) return;
     this.stopped = false;
-    this.unsubscribe = this.options.registry.subscribeToMutations?.((mutation) => {
+    this.unsubscribe = this.options.registry.subscribeSnoozeChanges?.((agentId, revision) => {
       const checks = [
-        this.active?.workspaceId === mutation.workspaceId ? this.active : null,
-        this.statusChecks.get(mutation.workspaceId),
+        this.active?.agentId === agentId ? this.active : null,
+        this.statusChecks.get(agentId),
       ];
-      for (const active of checks) {
-        if (
-          active &&
-          (mutation.workspace?.archivedAt || mutation.workspace?.snooze?.id !== active.snoozeId)
-        )
-          active.controller.abort();
-      }
+      for (const check of checks)
+        if (check && check.snoozeId !== revision) check.controller.abort();
     });
     this.timer = setInterval(() => this.runInBackground(), 10_000);
     this.timer.unref();
@@ -77,7 +79,7 @@ export class WorkspaceSnoozeService {
   }
 
   async set(
-    workspaceId: string,
+    agentId: string,
     input: WorkspaceSnoozeInput | null,
     expectedSnoozeId?: string,
   ): Promise<void> {
@@ -88,7 +90,7 @@ export class WorkspaceSnoozeService {
     if (config?.mode === "ai" && !config.prompt.trim())
       throw new Error("Enter an unsnooze condition");
     if (config?.mode === "ai") {
-      const previous = (await this.options.registry.get(workspaceId))?.snooze;
+      const previous = (await this.options.registry.get(agentId))?.snooze;
       const previousDeadline =
         previous && previous.config.mode !== "time" ? previous.config.deadlineAt : undefined;
       config.deadlineAt = this.deadline(config.deadlineAt ?? previousDeadline);
@@ -103,16 +105,17 @@ export class WorkspaceSnoozeService {
           lastCheck: null,
         }
       : null;
-    const updated = await this.options.registry.update(workspaceId, (workspace) => {
+    const updated = await this.options.registry.update(agentId, (workspace) => {
+      if (!config && !workspace.snooze) return workspace;
       if (expectedSnoozeId && workspace.snooze && workspace.snooze.id !== expectedSnoozeId)
         throw new Error("Snooze changed; review it before sending");
-      if (config && this.options.hasPendingPermission?.(workspaceId))
+      if (config && this.options.hasPendingPermission?.(agentId))
         throw new Error("Resolve the pending permission before snoozing");
       if (workspace.archivedAt) throw new Error("Archived workspaces cannot be snoozed");
       return { ...workspace, snooze, updatedAt: stamp };
     });
     if (!updated) throw new Error("Workspace not found");
-    if (this.active?.workspaceId === workspaceId) this.active.controller.abort();
+    if (this.active?.agentId === agentId) this.active.controller.abort();
     this.runInBackground();
   }
 
@@ -122,16 +125,19 @@ export class WorkspaceSnoozeService {
     return deadline;
   }
 
-  async discoverStatus(workspaceId: string) {
-    const workspace = await this.options.registry.get(workspaceId);
-    if (!workspace || workspace.archivedAt) throw new Error("Workspace is unavailable");
+  async discoverStatus(workspaceId: string, agentId?: string) {
+    const workspace = agentId
+      ? await this.options.registry.get(agentId)
+      : await (this.options.workspaceRegistry ?? this.options.registry).get(workspaceId);
+    if (!workspace || workspace.archivedAt || workspace.workspaceId !== workspaceId)
+      throw new Error("Workspace is unavailable");
     if (!this.options.statusChecker) throw new Error("Status snoozing unavailable");
     return this.options.statusChecker.discover(workspace);
   }
 
-  async setStatus(workspaceId: string, input: StatusSnoozeInput): Promise<void> {
+  async setStatus(agentId: string, input: StatusSnoozeInput): Promise<void> {
     const config = StatusSnoozeInputSchema.parse(input);
-    const workspace = await this.options.registry.get(workspaceId);
+    const workspace = await this.options.registry.get(agentId);
     if (!workspace || workspace.archivedAt) throw new Error("Workspace is unavailable");
     const previous = workspace.snooze;
     const previousDeadline =
@@ -148,8 +154,8 @@ export class WorkspaceSnoozeService {
       lastCheck: null,
       nextCheckAt: new Date(this.now() + config.intervalMinutes * 60_000).toISOString(),
     };
-    const updated = await this.options.registry.update(workspaceId, (current) => {
-      if (this.options.hasPendingPermission?.(workspaceId))
+    const updated = await this.options.registry.update(agentId, (current) => {
+      if (this.options.hasPendingPermission?.(agentId))
         throw new Error("Resolve the pending permission before snoozing");
       if (
         current.archivedAt ||
@@ -163,11 +169,11 @@ export class WorkspaceSnoozeService {
     this.runInBackground();
   }
 
-  async checkNow(workspaceId: string): Promise<void> {
-    if (this.active?.workspaceId === workspaceId || this.statusChecks.has(workspaceId))
+  async checkNow(agentId: string): Promise<void> {
+    if (this.active?.agentId === agentId || this.statusChecks.has(agentId))
       throw new Error("A check is already running");
     const stamp = new Date(this.now()).toISOString();
-    const updated = await this.options.registry.update(workspaceId, (workspace) => {
+    const updated = await this.options.registry.update(agentId, (workspace) => {
       if (workspace.archivedAt || !workspace.snooze || workspace.snooze.config.mode === "time")
         throw new Error("Workspace has no recurring snooze");
       return {
@@ -190,7 +196,7 @@ export class WorkspaceSnoozeService {
         // COMPAT(snoozeDeadlines): added in v0.11, remove normalization after 2027-05-12.
         if (!snooze.config.deadlineAt) {
           const deadlineAt = new Date(Date.parse(snooze.createdAt) + 14 * 86_400_000).toISOString();
-          const updated = await this.options.registry.update(workspace.workspaceId, (current) => {
+          const updated = await this.options.registry.update(key(workspace), (current) => {
             if (current.snooze?.id !== snooze.id || current.snooze.config.mode === "time")
               return current;
             const saved = current.snooze;
@@ -210,8 +216,8 @@ export class WorkspaceSnoozeService {
           Date.parse(config.deadlineAt) <= this.now()
         ) {
           await this.finish(workspace, { status: "unblocked", reason: "Reminder due" });
-          if (this.active?.workspaceId === workspace.workspaceId) this.active.controller.abort();
-          this.statusChecks.get(workspace.workspaceId)?.controller.abort();
+          if (this.active?.agentId === key(workspace)) this.active.controller.abort();
+          this.statusChecks.get(key(workspace))?.controller.abort();
           continue;
         }
       }
@@ -240,15 +246,15 @@ export class WorkspaceSnoozeService {
       if (this.stopped) return;
       if (
         workspace.snooze?.config.mode !== "status" ||
-        this.statusChecks.has(workspace.workspaceId) ||
+        this.statusChecks.has(key(workspace)) ||
         this.statusChecks.size >= 4
       )
         continue;
       const controller = new AbortController();
       const active = { controller, snoozeId: workspace.snooze.id, task: Promise.resolve() };
-      this.statusChecks.set(workspace.workspaceId, active);
+      this.statusChecks.set(key(workspace), active);
       active.task = this.check(workspace, controller).finally(() =>
-        this.statusChecks.delete(workspace.workspaceId),
+        this.statusChecks.delete(key(workspace)),
       );
       statusTasks.push(active.task);
     }
@@ -259,7 +265,7 @@ export class WorkspaceSnoozeService {
     if (this.active || this.stopped) return;
     const candidate = due.find((entry) => entry.snooze?.config.mode === "ai");
     if (!candidate) return;
-    const workspace = await this.options.registry.get(candidate.workspaceId);
+    const workspace = await this.options.registry.get(key(candidate));
     if (this.active || this.stopped || !workspace?.snooze || workspace.archivedAt) return;
     if (
       workspace.snooze.config.mode !== "ai" ||
@@ -268,7 +274,7 @@ export class WorkspaceSnoozeService {
       return;
     const controller = new AbortController();
     const active = {
-      workspaceId: workspace.workspaceId,
+      agentId: key(workspace),
       snoozeId: workspace.snooze.id,
       controller,
       task: Promise.resolve(),
@@ -319,7 +325,7 @@ export class WorkspaceSnoozeService {
     if (!expected) return;
     let woke = false;
     const stamp = new Date(this.now()).toISOString();
-    const updated = await this.options.registry.update(workspace.workspaceId, (current) => {
+    const updated = await this.options.registry.update(key(workspace), (current) => {
       if (current.archivedAt || current.snooze?.id !== expected.id) return current;
       if (result.status === "unblocked") {
         woke = true;

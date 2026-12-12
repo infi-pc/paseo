@@ -4376,6 +4376,17 @@ export class DaemonClientCore {
     return { title: payload.title };
   }
 
+  async updateSessionInbox(
+    agentId: string,
+    action: import("@getpaseo/protocol/workspace-status-snooze").SessionInboxAction,
+  ): Promise<void> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.inbox.update.response">({
+        message: { type: "agent.inbox.update.request", agentId, action },
+        timeout: 120_000,
+      });
+    if (payload.error) throw new Error(payload.error);
+  }
   // FORK(workspace-snooze): workspace-owned scheduling RPCs.
   async setWorkspaceSnooze(
     workspaceId: string,
@@ -4398,10 +4409,10 @@ export class DaemonClientCore {
     if (!payload.success) throw new Error(payload.error ?? "Could not save snooze");
   }
 
-  async discoverWorkspaceStatusSnooze(workspaceId: string) {
+  async discoverWorkspaceStatusSnooze(workspaceId: string, agentId?: string) {
     return this.sendNamespacedCorrelatedSessionRequest<"workspace.snooze.status.discover.response">(
       {
-        message: { type: "workspace.snooze.status.discover.request", workspaceId },
+        message: { type: "workspace.snooze.status.discover.request", workspaceId, agentId },
         timeout: 180_000,
       },
     );

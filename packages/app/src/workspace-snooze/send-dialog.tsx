@@ -38,7 +38,7 @@ function ask(name: string, snooze: AnyWorkspaceSnooze): Promise<Decision> {
 
 export function useSnoozedSend(
   serverId: string,
-  workspaceId: string | null | undefined,
+  agentId: string | null | undefined,
   onError: (message: string) => void,
   onPendingChange?: (pending: boolean) => void,
 ) {
@@ -52,19 +52,23 @@ export function useSnoozedSend(
       let unsnoozed = false;
       try {
         const result = await confirmSnoozedSend({
-          read: () =>
-            workspaceId
-              ? useSessionStore.getState().sessions[serverId]?.workspaces.get(workspaceId)
-              : undefined,
+          read: () => {
+            const agent = agentId
+              ? useSessionStore.getState().sessions[serverId]?.agents.get(agentId)
+              : undefined;
+            return agent?.inbox?.state === "snoozed"
+              ? { name: agent.title ?? t("inboxSections.untitled"), snooze: agent.inbox.snooze }
+              : undefined;
+          },
           ask,
           unsnooze: async (id) => {
-            if (!workspaceId) return;
+            if (!agentId) return;
             const session = useSessionStore.getState().sessions[serverId];
-            if (!session?.serverInfo?.features?.workspaceSnoozeDeadlines)
+            if (!session?.serverInfo?.features?.sessionInbox)
               throw new Error(t("workspaceSnooze.updateHost"));
             const client = getHostRuntimeStore().getClient(serverId);
             if (!client) throw new Error(t("workspace.terminal.hostDisconnected"));
-            await client.setWorkspaceSnooze(workspaceId, null, id);
+            await client.updateSessionInbox(agentId, { kind: "restore", expectedSnoozeId: id });
           },
         });
         if (result === "cancel") return;
@@ -78,7 +82,7 @@ export function useSnoozedSend(
         onPendingChange?.(false);
       }
     },
-    [serverId, workspaceId, onError, onPendingChange, t],
+    [serverId, agentId, onError, onPendingChange, t],
   );
 }
 

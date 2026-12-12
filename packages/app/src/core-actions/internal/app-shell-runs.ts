@@ -1,3 +1,5 @@
+import { navigateToAgent } from "@/utils/navigate-to-agent";
+import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import type { ActionDeclined, ActionHandler } from "@/actions";
 import { COMMAND_CENTER_FILES_SUBLIST_ID } from "@/command-center/sublist";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
@@ -68,6 +70,10 @@ export function createAppShellRuns(shell: AppShell): AppShellRuns {
 
   function jumpTo(target: SidebarShortcutWorkspaceTarget | null): void | ActionDeclined {
     if (!target) return DECLINED;
+    if (target.agentId) {
+      navigateToAgent({ serverId: target.serverId, agentId: target.agentId });
+      return;
+    }
     shell.navigateToWorkspace({ serverId: target.serverId, workspaceId: target.workspaceId });
   }
 
@@ -80,7 +86,14 @@ export function createAppShellRuns(shell: AppShell): AppShellRuns {
       getRelativeSidebarShortcutTarget({
         targets,
         currentTarget: current
-          ? { serverId: current.serverId, workspaceId: current.workspaceId }
+          ? {
+              serverId: current.serverId,
+              workspaceId: current.workspaceId,
+              agentId:
+                useWorkspaceLayoutStore.getState().lastFocusedAgentByWorkspace[
+                  current.serverId + ":" + current.workspaceId
+                ] ?? undefined,
+            }
           : null,
         delta,
       }),

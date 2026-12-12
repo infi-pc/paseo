@@ -625,7 +625,7 @@ describe("VoiceAssistantWebSocketServer terminal attention notifications", () =>
   });
 });
 
-it("keeps terminal attention updates but mutes pushes while its workspace is snoozed", async () => {
+it("ignores retired workspace snoozes for terminal alerts", async () => {
   const { manager, emit } = createTerminalManager();
   const registry = createWorkspaceRegistry([
     workspaceRecord({
@@ -650,5 +650,5 @@ it("keeps terminal attention updates but mutes pushes while its workspace is sno
   );
   await flushAsync();
   expect(readTerminalAttentionMessage(ws).shouldNotify).toBe(false);
-  expect(pushNotifications.sent).toEqual([]);
+  expect(pushNotifications.sent).toHaveLength(1);
 });

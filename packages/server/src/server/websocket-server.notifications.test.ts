@@ -1,12 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { join } from "node:path";
-
-import {
-  FileBackedWorkspaceRegistry,
-  createPersistedWorkspaceRecord,
-  type WorkspaceRegistry,
-} from "./workspace-registry.js";
-import { createTestLogger } from "../test-utils/test-logger.js";
+import type { WorkspaceRegistry } from "./workspace-registry.js";
 import type { AgentAttentionEvent } from "./agent/agent-manager.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -594,75 +586,51 @@ it("uses the current turn summary for completion notifications", async () => {
   expect(pushNotifications.sent[0]?.body).toBe("Fixed the tab names.");
 });
 
-it("snooze mutes completion and error alerts, but a permission persists unsnooze before notifying", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "inbox-notifications-"));
-  try {
-    const registry = new FileBackedWorkspaceRegistry(
-      join(directory, "workspaces.json"),
-      createTestLogger(),
-    );
-    await registry.initialize();
-    const stamp = new Date().toISOString();
-    await registry.upsert({
-      ...createPersistedWorkspaceRecord({
-        workspaceId: WORKSPACE_ID,
-        projectId: "project",
-        cwd: directory,
-        kind: "directory",
-        displayName: "Inbox",
-        createdAt: stamp,
-        updatedAt: stamp,
-      }),
-      snooze: {
-        id: "s",
-        createdAt: stamp,
-        config: { mode: "time", wakeAt: "2027-01-01T00:00:00.000Z", timezone: "UTC" },
-        nextCheckAt: "2027-01-01T00:00:00.000Z",
-        lastCheck: null,
-      },
-    });
-    const { server, pushNotifications } = createServer(undefined, registry);
-    const ws = connectClient(server, {
-      deviceType: "web",
-      appVisible: true,
-      focusedAgentId: null,
-      lastActivityAt: new Date(),
-    });
-    const internals = asInternals<WebSocketServerInternals>(server);
-    const attentionTimestamp = new Date();
-    for (const reason of ["finished", "error"] as const) {
-      ws.send.mockClear();
-      await internals.broadcastAgentAttention({
-        agentId: "agent-1",
-        provider: "codex",
-        reason,
-        attentionTimestamp,
-      });
-      expect(readAttentionRequiredMessage(ws).shouldNotify).toBe(false);
-      expect((await registry.get(WORKSPACE_ID))?.snooze?.id).toBe("s");
-    }
-    expect(pushNotifications.sent).toEqual([]);
+it("session snooze mutes completion and error without consuming the next alert", async () => {
+  const agent = {
+    workspaceId: WORKSPACE_ID,
+    pendingPermissions: new Map(),
+    inbox: { state: "snoozed" },
+  };
+  const { server, pushNotifications } = createServer({ getAgent: () => agent });
+  const ws = connectClient(server, {
+    deviceType: "web",
+    appVisible: true,
+    focusedAgentId: null,
+    lastActivityAt: new Date(),
+  });
+  const internals = asInternals<WebSocketServerInternals>(server);
+  const attentionTimestamp = new Date();
+  for (const reason of ["finished", "error"] as const) {
     ws.send.mockClear();
     await internals.broadcastAgentAttention({
       agentId: "agent-1",
       provider: "codex",
-      reason: "permission",
+      reason,
       attentionTimestamp,
     });
-    expect((await registry.get(WORKSPACE_ID))?.snooze).toBeNull();
-    expect(readAttentionRequiredMessage(ws).shouldNotify).toBe(true);
-    expect(ws.send).toHaveBeenCalledTimes(1);
-    expect(pushNotifications.sent).toEqual([]);
-
-    ws.send.mockClear();
-    await internals.broadcastAgentAttention({
-      agentId: "agent-1",
-      provider: "codex",
-      reason: "finished",
-      attentionTimestamp,
-    });
-    expect(readAttentionRequiredMessage(ws).shouldNotify).toBe(true);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
+    expect(readAttentionRequiredMessage(ws).shouldNotify).toBe(false);
   }
+  expect(pushNotifications.sent).toEqual([]);
+  agent.inbox.state = "active";
+  ws.send.mockClear();
+  await internals.broadcastAgentAttention({
+    agentId: "agent-1",
+    provider: "codex",
+    reason: "permission",
+    attentionTimestamp,
+  });
+
+  expect(readAttentionRequiredMessage(ws).shouldNotify).toBe(true);
+  expect(ws.send).toHaveBeenCalledTimes(1);
+  expect(pushNotifications.sent).toEqual([]);
+
+  ws.send.mockClear();
+  await internals.broadcastAgentAttention({
+    agentId: "agent-1",
+    provider: "codex",
+    reason: "finished",
+    attentionTimestamp,
+  });
+  expect(readAttentionRequiredMessage(ws).shouldNotify).toBe(true);
 });

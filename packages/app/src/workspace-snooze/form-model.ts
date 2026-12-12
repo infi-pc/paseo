@@ -7,7 +7,7 @@ import {
 } from "@getpaseo/protocol/workspace-status-snooze";
 import type { WorkspaceSnoozeInput } from "@getpaseo/protocol/workspace-snooze";
 
-export type TimePreset = "hour" | "day" | "tomorrow" | "monday" | "custom";
+export type TimePreset = "hour" | "later" | "day" | "tomorrow" | "monday" | "custom";
 export type ReminderPreset = "1d" | "3d" | "1w" | "2w" | "1m";
 export interface SnoozeFormState {
   reminder: ReminderPreset | null;
@@ -52,6 +52,10 @@ export function presetDate(preset: Exclude<TimePreset, "custom">, now: Date): Da
   if (preset === "hour") return new Date(now.getTime() + 3_600_000);
   if (preset === "day") return new Date(now.getTime() + 86_400_000);
   const date = new Date(now);
+  if (preset === "later") {
+    date.setHours(18, 0, 0, 0);
+    return date;
+  }
   const days = preset === "tomorrow" ? 1 : (8 - date.getDay()) % 7 || 7;
   date.setDate(date.getDate() + days);
   date.setHours(9, 0, 0, 0);

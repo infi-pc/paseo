@@ -316,7 +316,16 @@ export function SidebarModelProvider({
   const computedShortcuts = useMemo(
     () =>
       groupMode === "project" && !navigation.selectedProject
-        ? buildSidebarShortcutSections({ sections: navigation.sections })
+        ? buildSidebarShortcutSections({
+            sections: navigation.sections.map((s) => ({
+              collapsed: s.collapsed,
+              workspaces: s.items.map(({ session, workspace }) => ({
+                ...workspace,
+                agentId: session.id,
+                workspaceKey: session.serverId + ":" + session.id,
+              })),
+            })),
+          })
         : buildSidebarShortcutModel({
             groupMode,
             pinnedGroups: structuralProjection.pinnedGroups,
@@ -344,7 +353,11 @@ export function SidebarModelProvider({
     oldTargets.length !== computedShortcuts.shortcutTargets.length ||
     oldTargets.some((row, index) => {
       const next = computedShortcuts.shortcutTargets[index];
-      return next?.workspaceId !== row.workspaceId || next.serverId !== row.serverId;
+      return (
+        next?.agentId !== row.agentId ||
+        next?.workspaceId !== row.workspaceId ||
+        next.serverId !== row.serverId
+      );
     })
   )
     previousShortcuts.current = computedShortcuts;

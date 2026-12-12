@@ -1644,7 +1644,7 @@ function ComposerContentImpl({
     onFocusInput?.(focusInput);
   }, [focusInput, onFocusInput]);
 
-  const snoozedSend = useSnoozedSend(serverId, workspaceId, setSendError, setIsProcessing);
+  const snoozedSend = useSnoozedSend(serverId, agentId, setSendError, setIsProcessing);
 
   const submitMessage = useCallback(
     async (text: string, submitAttachments: ComposerAttachment[]) => {

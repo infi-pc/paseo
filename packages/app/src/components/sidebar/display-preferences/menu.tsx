@@ -1,3 +1,4 @@
+import { useSidebarNavigationStore } from "../navigation/store";
 import {
   useCallback,
   useMemo,
@@ -215,6 +216,7 @@ export function SidebarDisplayPreferencesMenu({
 } = {}): ReactElement {
   const { t } = useTranslation();
   const preferences = useSidebarDisplayPreferences();
+  const { showDone, toggleDone, projectKey } = useSidebarNavigationStore();
   const capsuleButtonStyle = useIconButtonChromeStyle({ size: "floating", compact: true });
   const capsuleGlyphSize = useIconButtonChromeGlyphSize("floating", true);
   const hosts = useHosts();
@@ -385,6 +387,11 @@ export function SidebarDisplayPreferencesMenu({
           sheetTitle={t("sidebar.display.heading")}
           testID="sidebar-display-preferences-content"
         >
+          {fixedNavigation && !projectKey ? (
+            <MenuItem selected={showDone} onSelect={toggleDone}>
+              {t("inboxSections.showDone")}
+            </MenuItem>
+          ) : null}
           {fixedNavigation ? null : (
             <MenuSubTrigger
               id="grouping"

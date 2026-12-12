@@ -23,20 +23,15 @@ context recorded for that visit, even if you browsed other projects afterward. O
 navigation centrally so shortcuts, links, notifications, and browser history follow the same rule.
 In-place preview replacements count as tab navigation. Choosing a workspace still closes the compact drawer.
 
-Every unarchived user workspace in the selected host/filter scope appears in Inbox or Snoozed.
-Keep running sessions with their workspace so starting or finishing a turn does not change its section.
-Reading and aging affect session shortcuts without removing the workspace.
+Inbox lists root sessions across the filtered workspaces, including sessions without a local tab.
+Keep running sessions in the same list. Sort by turn start while running and by last activity
+otherwise so streaming and Git refreshes do not move rows under the pointer. A reminder can bring
+a session back to the top without changing its conversation history. Numbered shortcuts follow
+visible sessions, including multiple sessions in one workspace.
 
-Indented shortcuts identify host sessions, including sessions without a local tab. Recent (48-hour),
-unread, blocked, running, and selected sessions qualify. Keep qualifying children through the current
-view visit so reading does not move a row under the pointer. The workspace remains when no child
-qualifies. Root/subagent ownership follows [agent lifecycle](agent-lifecycle.md#workspace-activity).
-Session expansion is a per-device preference, separate from read state and workspace membership.
-
-Use turn start time while work runs and last session activity otherwise; streamed tokens and git
-refreshes must not shuffle rows. Pins remain in activity order in Inbox; projects retain their pinned
-section. Snoozed workspaces remain reachable in Snoozed and visible in projects. See
-[workspace snoozing](agent-lifecycle.md#workspace-snoozing) for wake and notification behavior.
+Projects retain workspace grouping, pins and per-device session disclosure. Done and snoozed
+sessions remain reachable there. See [session snoozing](agent-lifecycle.md#session-snoozing)
+for membership, wake and notification behavior.
 
 Desktop project icons use the persisted sidebar project order. Reserve space for Add project and
 show only the icons that fit between Inbox and the footer. The overflow button opens all projects;

@@ -58,6 +58,7 @@ export const WorkspaceSnoozeWokeSchema = z.object({
     workspaceId: z.string(),
     title: z.string(),
     body: z.string(),
+    agentId: z.string().optional(),
     shouldNotify: z.boolean(),
   }),
 });

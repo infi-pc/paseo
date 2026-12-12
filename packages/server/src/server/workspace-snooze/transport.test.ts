@@ -11,7 +11,7 @@ let context: DaemonTestContext | undefined;
 afterEach(async () => {
   await context?.cleanup();
 });
-test("snooze RPCs publish directory state and a due workspace emits one wake notification", async () => {
+test("snooze RPCs publish directory state and a due session emits one wake notification", async () => {
   const pushes: PushPayload[] = [];
   context = await createDaemonTestContext({
     pushNotificationSender: {
@@ -26,6 +26,18 @@ test("snooze RPCs publish directory state and a due workspace emits one wake not
   });
   if (!created.workspace) throw new Error(created.error ?? "No workspace");
   const workspaceId = created.workspace.id;
+  const { id: agentId } = await client.createAgent({
+    provider: "codex",
+    cwd: daemon.paseoHome,
+    workspaceId,
+  });
+  async function inbox() {
+    return (await client.fetchAgent(agentId))?.agent.inbox;
+  }
+  async function snooze() {
+    const value = await inbox();
+    return value?.state === "snoozed" ? value.snooze : null;
+  }
   const feed = client.observeEvents(["workspace.snooze.woke"], { notifications: true });
   const wakes: SessionOutboundMessage[] = [];
   feed.subscribe({
@@ -35,26 +47,33 @@ test("snooze RPCs publish directory state and a due workspace emits one wake not
     },
   });
   await feed.ready;
-  await client.setWorkspaceSnooze(workspaceId, {
-    mode: "time",
-    wakeAt: new Date(Date.now() + 1000).toISOString(),
-    timezone: "UTC",
+  await client.updateSessionInbox(agentId, {
+    kind: "snooze",
+    config: {
+      mode: "time",
+      wakeAt: new Date(Date.now() + 1000).toISOString(),
+      timezone: "UTC",
+    },
   });
-  expect(
-    (await client.fetchWorkspaces({})).entries.find((workspace) => workspace.id === workspaceId)
-      ?.snooze?.config.mode,
-  ).toBe("time");
+  expect((await snooze())?.config.mode).toBe("time");
+  const sibling = await client.createAgent({
+    provider: "codex",
+    cwd: daemon.paseoHome,
+    workspaceId,
+  });
+  await client.updateSessionInbox(sibling.id, { kind: "done" });
+  expect((await client.fetchAgent(sibling.id))?.agent.inbox?.state).toBe("done");
   await expect.poll(() => pushes.length, { timeout: 15_000 }).toBe(1);
   await expect.poll(() => wakes.length).toBe(1);
   expect(pushes[0].data).toMatchObject({ workspaceId });
   expect(wakes[0]).toMatchObject({
     type: "workspace.snooze.woke",
-    payload: { workspaceId, shouldNotify: false },
+    payload: { workspaceId, agentId, shouldNotify: false },
   });
-  expect(
-    (await client.fetchWorkspaces({})).entries.find((workspace) => workspace.id === workspaceId)
-      ?.snooze,
-  ).toBeNull();
+  expect(await inbox()).toMatchObject({ state: "active", reminder: true });
+  expect((await client.fetchAgent(sibling.id))?.agent.inbox?.state).toBe("done");
+  await client.updateSessionInbox(sibling.id, { kind: "restore" });
+  expect((await client.fetchAgent(sibling.id))?.agent.inbox?.state).toBe("active");
   await feed.release();
   await client.removeProject(created.workspace.projectId);
 }, 30_000);
@@ -67,18 +86,27 @@ test("unavailable Luna remains snoozed with an inspectable failed background che
   });
   if (!created.workspace) throw new Error(created.error ?? "No workspace");
   const workspaceId = created.workspace.id;
-  await client.setWorkspaceSnooze(workspaceId, {
-    mode: "ai",
-    prompt: "CI passes",
-    intervalHours: 24,
+  const { id: agentId } = await client.createAgent({
+    provider: "codex",
+    cwd: daemon.paseoHome,
+    workspaceId,
   });
-  await expect
-    .poll(
-      async () =>
-        (await client.fetchWorkspaces({})).entries.find((workspace) => workspace.id === workspaceId)
-          ?.snooze?.lastCheck?.status,
-    )
-    .toBe("unknown");
+  async function inbox() {
+    return (await client.fetchAgent(agentId))?.agent.inbox;
+  }
+  async function snooze() {
+    const value = await inbox();
+    return value?.state === "snoozed" ? value.snooze : null;
+  }
+  await client.updateSessionInbox(agentId, {
+    kind: "snooze",
+    config: {
+      mode: "ai",
+      prompt: "CI passes",
+      intervalHours: 24,
+    },
+  });
+  await expect.poll(async () => (await snooze())?.lastCheck?.status).toBe("unknown");
   const activity = await client.getBackgroundActivity();
   expect(activity.requests.filter((request) => request.snoozeCheck)).toMatchObject([
     {
@@ -87,7 +115,7 @@ test("unavailable Luna remains snoozed with an inspectable failed background che
       attempts: [{ provider: "codex", configuredModel: "gpt-6-luna" }],
     },
   ]);
-  await client.setWorkspaceSnooze(workspaceId, null);
+  await client.updateSessionInbox(agentId, { kind: "restore" });
   await client.removeProject(created.workspace.projectId);
 }, 30_000);
 
@@ -119,29 +147,37 @@ test("status snooze round-trips its additive payload and a changed issue wakes t
   });
   if (!created.workspace) throw new Error("Workspace missing");
   const workspaceId = created.workspace.id;
-  await client.setWorkspaceSnooze(workspaceId, {
-    mode: "status",
-    intervalMinutes: 5,
-    targets: [{ kind: "linear", issueId: id }],
+  const { id: agentId } = await client.createAgent({
+    provider: "codex",
+    cwd: daemon.paseoHome,
+    workspaceId,
   });
-  const saved = (await client.fetchWorkspaces({})).entries.find((w) => w.id === workspaceId);
-  expect(saved?.snooze).toBeNull();
-  expect(saved?.statusSnooze).toMatchObject({
+  async function inbox() {
+    return (await client.fetchAgent(agentId))?.agent.inbox;
+  }
+  async function snooze() {
+    const value = await inbox();
+    return value?.state === "snoozed" ? value.snooze : null;
+  }
+  await client.updateSessionInbox(agentId, {
+    kind: "snooze",
+    config: {
+      mode: "status",
+      intervalMinutes: 5,
+      targets: [{ kind: "linear", issueId: id }],
+    },
+  });
+  expect(await snooze()).toMatchObject({
     config: { mode: "status" },
     baseline: [{ value: "review" }],
   });
-  const discovered = await client.discoverWorkspaceStatusSnooze(workspaceId);
+  const discovered = await client.discoverWorkspaceStatusSnooze(workspaceId, agentId);
   expect(discovered.candidates).toMatchObject([
     { target: { kind: "linear", issueId: id }, value: "review" },
   ]);
   expect(discovered.errors).toEqual([]);
   state = { id: "done", name: "Done" };
-  await client.checkWorkspaceSnooze(workspaceId);
-  await expect
-    .poll(
-      async () =>
-        (await client.fetchWorkspaces({})).entries.find((w) => w.id === workspaceId)?.statusSnooze,
-    )
-    .toBeNull();
+  await client.updateSessionInbox(agentId, { kind: "check" });
+  await expect.poll(snooze).toBeNull();
   await client.removeProject(created.workspace.projectId);
 }, 30_000);

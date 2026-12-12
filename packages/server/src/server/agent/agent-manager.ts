@@ -352,6 +352,7 @@ interface ResumeAgentOptions {
   workspaceId?: string;
   owner?: AgentOwner;
   background?: boolean;
+  inbox?: StoredAgentRecord["inbox"];
   attention?: AttentionState;
   internal?: boolean;
   approveProjectResources?: boolean;
@@ -810,6 +811,7 @@ interface ManagedAgentBase {
    * Kept as `lastError` and an error lifecycle through the turn's end; the next run clears it.
    */
   historySaveError?: string;
+  inbox?: StoredAgentRecord["inbox"];
   attention: AttentionState;
   foregroundTurnWaiters: Set<ForegroundTurnWaiter>;
   finalizedForegroundTurnIds: Set<string>;
@@ -1231,6 +1233,7 @@ function toResumeOptionsFromStored(storedRecord: StoredAgentRecord) {
     workspaceId: storedRecord.workspaceId,
     owner: storedRecord.owner,
     background: storedRecord.background,
+    inbox: storedRecord.inbox,
     attention: extractAttention(storedRecord),
     approveProjectResources: !storedRecord.archivedAt,
   };
@@ -2783,6 +2786,7 @@ export class AgentManager {
       ...(record
         ? {
             metadata: record.metadata,
+            inbox: record.inbox,
             attention: extractAttention(record),
             // Shown until the reopened session reports its own.
             sessionMetrics: record.sessionMetrics,
@@ -3632,6 +3636,7 @@ export class AgentManager {
         lastUsage: preservedLastUsage,
         sessionMetrics: preservedSessionMetrics,
         lastError: preservedLastError,
+        inbox: existing.inbox,
         attention: preservedAttention,
         restoring: true,
       }).then((snapshot) => {
@@ -4243,6 +4248,7 @@ export class AgentManager {
         lastUsage: undefined,
         sessionMetrics: record.sessionMetrics,
         lastError: record.lastError ?? undefined,
+        inbox: record.inbox,
         attention,
         internal: record.internal,
         background: record.background,
@@ -4679,6 +4685,62 @@ export class AgentManager {
     this.emitState(agent);
   }
 
+  // FORK(session-inbox): serialize with resume/archive and publish even for unloaded sessions.
+  async updateInbox(
+    agentId: string,
+    change: (current: StoredAgentRecord["inbox"]) => StoredAgentRecord["inbox"],
+  ): Promise<void> {
+    await this.runLifecycleMutation(agentId, async () => {
+      const registry = this.requireRegistry();
+      const record = await registry.get(agentId);
+      const live = this.agents.get(agentId);
+      if (!record || record.internal || record.archivedAt || live?.internal)
+        throw new Error("Session unavailable");
+      const current = live ? live.inbox : record.inbox;
+      const inbox = change(current);
+      if (inbox === current) return;
+      if (inbox?.state !== "active" && this.hasInboxPermission(agentId))
+        throw new Error("Resolve the pending permission first");
+      const clear = inbox?.state === "done";
+      if (live) {
+        live.inbox = inbox;
+        if (clear) live.attention = { requiresAttention: false };
+        this.touchUpdatedAt(live);
+        await this.persistSnapshot(live);
+        this.emitState(live, { persist: false });
+      } else {
+        const next = {
+          ...record,
+          inbox,
+          updatedAt: this.nextStoredUpdatedAt(record),
+          ...(clear
+            ? { requiresAttention: false, attentionReason: null, attentionTimestamp: null }
+            : {}),
+        };
+        await registry.upsert(next);
+        this.dispatchStoredAgentState(next);
+      }
+    });
+  }
+
+  private inboxRoot(agent: ManagedAgent): ManagedAgent {
+    const seen = new Set<string>();
+    let current = agent;
+    while (!seen.has(current.id)) {
+      seen.add(current.id);
+      const id = getParentAgentIdFromLabels(current.labels);
+      const parent = id ? this.agents.get(id) : undefined;
+      if (!parent || parent.workspaceId !== agent.workspaceId) break;
+      current = parent;
+    }
+    return current;
+  }
+  hasInboxPermission(id: string): boolean {
+    return this.listAgents().some(
+      (a) => a.pendingPermissions.size > 0 && this.inboxRoot(a).id === id,
+    );
+  }
+
   async clearAgentAttention(agentId: string): Promise<void> {
     return this.runLifecycleMutation(agentId, () => this.clearAgentAttentionUnlocked(agentId));
   }
@@ -4723,6 +4785,8 @@ export class AgentManager {
       if (!canMarkUnread) {
         throw new Error(`Agent is no longer settled and read: ${agentId}`);
       }
+      if (liveAgent.inbox?.state === "done")
+        liveAgent.inbox = { state: "active", resurfacedAt: new Date().toISOString() };
       liveAgent.attention = {
         requiresAttention: true,
         attentionReason,
@@ -4745,6 +4809,10 @@ export class AgentManager {
     const nextRecord: StoredAgentRecord = {
       ...record,
       updatedAt,
+      inbox:
+        record.inbox?.state === "done"
+          ? { state: "active", resurfacedAt: updatedAt }
+          : record.inbox,
       requiresAttention: true,
       attentionReason,
       attentionTimestamp: updatedAt,
@@ -5464,6 +5532,7 @@ export class AgentManager {
       const turnStartedAt = new Date();
       agent.activeForegroundTurnId = turnId;
       this.openActiveTurn(agent, turnId, turnStartedAt);
+      if (agent.inbox?.state !== "snoozed") agent.inbox = { state: "active" };
       agent.attention = { requiresAttention: false };
       agent.lifecycle = "running";
       this.touchUpdatedAt(agent);
@@ -7069,6 +7138,7 @@ export class AgentManager {
       storedRuntimeInfo?: AgentRuntimeInfo;
       sessionMetrics?: AgentMetric[];
       lastError?: string;
+      inbox?: StoredAgentRecord["inbox"];
       attention?: AttentionState;
       /**
        * Bringing a known agent back, rather than starting a new one. Its timestamps and
@@ -7411,6 +7481,7 @@ export class AgentManager {
           storedRuntimeInfo?: AgentRuntimeInfo;
           sessionMetrics?: AgentMetric[];
           lastError?: string;
+          inbox?: StoredAgentRecord["inbox"];
           attention?: AttentionState;
           persistence?: AgentPersistenceHandle;
           workspaceId?: string;
@@ -7458,6 +7529,7 @@ export class AgentManager {
       lastUsage: options?.lastUsage,
       sessionMetrics: options?.sessionMetrics,
       lastError: options?.lastError,
+      inbox: initialInbox(options?.inbox),
       attention: resolveInitialAttention(options?.attention),
       internal: config.internal ?? false,
       background: params.background,
@@ -8936,6 +9008,12 @@ export class AgentManager {
     const previousStatus = this.previousStatuses.get(agent.id);
     const currentStatus = agent.lifecycle;
 
+    if (
+      agent.inbox?.state === "done" &&
+      ((previousStatus === "running" && currentStatus === "idle") ||
+        (previousStatus !== "error" && currentStatus === "error"))
+    )
+      agent.inbox = { state: "active", resurfacedAt: new Date().toISOString() };
     // Track the new status
     this.previousStatuses.set(agent.id, currentStatus);
 
@@ -9047,7 +9125,14 @@ export class AgentManager {
     reason: "finished" | "error" | "permission",
     finishedTurnId?: string,
   ): void {
-    // Permissions must reach the workspace snooze policy even for descendants.
+    if (reason === "permission" && !agent.internal) {
+      const root = this.inboxRoot(agent);
+      if (root.inbox?.state !== "active") {
+        root.inbox = { state: "active", resurfacedAt: new Date().toISOString() };
+        this.touchUpdatedAt(root);
+        this.emitState(root);
+      }
+    }
     if (isDelegatedAgent(agent) && reason !== "permission") {
       return;
     }
@@ -9687,4 +9772,8 @@ function withTurnMetrics(params: {
     : (agent.runtimeInfo?.model ?? agent.config.model);
   const metrics = withModelMetric(sanitizeAgentMetrics(reported), model);
   return metrics.length === 0 ? event : { ...event, metrics };
+}
+
+function initialInbox(inbox: StoredAgentRecord["inbox"]): StoredAgentRecord["inbox"] {
+  return inbox ?? { state: "active" };
 }

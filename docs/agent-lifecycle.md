@@ -470,17 +470,21 @@ that leaves the lifecycle at `error`, and replaces unread `finished` attention; 
 agent would show the green dot or none. Subagents track marks are the exception: they follow the
 child's lifecycle, because the track is where a failed child stays visible.
 
-## Workspace snoozing
+## Session snoozing
 
-Snoozing moves a workspace to Snoozed and mutes completion/error alerts, including script and
-terminal attention. Attention/read updates still synchronize; wake does not replay muted alerts.
-Running work stays visible in Snoozed. Opening, reading, or typing does not unsnooze. An explicit user send
-or enqueue offers Unsnooze and send, Keep snoozed and send, or Cancel. Automatic queue drains
-keep the snooze. The choice applies to the displayed snooze revision and the whole workspace.
+Inbox membership belongs to each root session. On first rollout, read sessions older than 48
+hours start Done unless running. After that, reading and aging never clear Inbox. Done clears
+unread attention and lasts until the next send, completion, failure, permission or manual restore
+(including Mark as unread). Workspace actions apply to the current sessions only.
 
-A new agent permission request clears snooze before notifying, including requests from descendants
-owned by that workspace. Internal helpers are excluded. An unresolved permission prevents saving
-a snooze. Manual unsnooze sends no additional wake notification. Archiving cancels the snooze.
+Snooze mutes completion and error alerts for that session. Read state still synchronizes.
+Waking does not replay muted alerts. Opening, reading or typing leaves the reminder in place.
+An explicit send or enqueue offers Unsnooze and send, Keep snoozed and send, or Cancel.
+Automatic queue drains keep the snooze. Old workspace reminders are discarded.
+
+Permission requests wake the owning session, including requests from same-workspace descendants.
+Internal helpers are excluded. Resolve pending permissions before snoozing or marking done.
+Manual unsnooze sends no wake notification. Archiving cancels the reminder.
 
 The daemon owns scheduling while apps are closed. Timed snoozes retain their chosen UTC wake time.
 Conditional snoozes have an absolute reminder deadline (default two weeks), independent of polling
@@ -488,21 +492,16 @@ and in-flight checks. Editing a condition preserves that deadline; choosing a re
 it. Calendar presets use the selecting device's timezone. A deadline wake says “Reminder due”,
 without asserting whether an unavailable condition check would have succeeded.
 
-On upgrade, old conditional snoozes acquire a deadline from creation plus fourteen days. Overdue
-ones wake once on the next scan. Wire/storage fields stay optional so old records load before this
-normalization. The deadline lives only in the existing snooze configuration; there is no Inbox
-membership, wake record, or new read state to synchronize.
-
 AI checks use GPT Luna through Codex in auto-review mode, in the workspace's exact directory.
 They retain normal CLI and MCP access. Read-only behavior is a prompt instruction, not a sandbox
 guarantee. Manual approval requests end the check as inconclusive. Unavailable providers, denied
-access, and failed checks keep the workspace snoozed. Inspect evidence in
+access, and failed checks keep the session snoozed. Inspect evidence in
 [Background Activity](timeline-sync.md#background-request-inspection).
 
 Status-change snoozes read GitHub PR lifecycle/review decisions and linked Linear issue states
-without an agent. Saving must read every selected status successfully before hiding the workspace.
+without an agent. Saving must read every selected status successfully before hiding the session.
 The saved PR URLs and issue IDs stay fixed even if branches or attachments change. Any observed
-difference from that baseline wakes the workspace, including a backward transition. Linear state
+difference from that baseline wakes the session, including a backward transition. Linear state
 renames do not count; comments, labels, assignees, and CI are outside this mode. Polling can miss a
 change that reverses between checks.
 
@@ -511,7 +510,7 @@ change. GitHub reads join the shared polling budget; Linear reads batch the sele
 existing auto-archive-on-merge policy settles before a status wake, and an archived workspace sends
 no wake notification. Status snoozing does not broaden that policy's eligibility rules.
 
-Keep scheduling state on the workspace record, independent of helper session lifetime. A check
+Keep scheduling state on the agent record, independent of helper session lifetime. A check
 belongs to the snooze revision that started it; editing or canceling the snooze invalidates that
 result. Helper cancellation must settle before another check starts. A successful wake sends one
 notification through the existing presence policy and never moves the user's focus.

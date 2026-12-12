@@ -1,6 +1,6 @@
 # Keep every open workspace accounted for
 
-Status: implemented; validation is recorded with the change. This document preserves the agreed implementation scope. Current behavior is documented in [mobile panels](../mobile-panels.md#inbox-and-project-navigation) and [workspace snoozing](../agent-lifecycle.md#workspace-snoozing).
+Status: implemented; validation is recorded with the change. This document preserves the agreed implementation scope. Current behavior is documented in [mobile panels](../mobile-panels.md#inbox-and-project-navigation) and [session snoozing](../agent-lifecycle.md#session-snoozing).
 Reviewed independently through Paseo by Gemini Argon and Claude Code Fable;
 concrete findings incorporated below.
 

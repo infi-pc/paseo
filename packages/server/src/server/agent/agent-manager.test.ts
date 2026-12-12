@@ -8145,6 +8145,7 @@ test("markAgentUnread restores error attention on a read errored agent", async (
   const running = waitForAgentLifecycle(manager, agent.id, "running");
   client.session.pushEvent({ type: "turn_started", provider: "codex", turnId: "failed-turn" });
   await running;
+  await manager.updateInbox(agent.id, () => ({ state: "done" }));
   const failed = waitForAgentLifecycle(manager, agent.id, "error");
   client.session.pushEvent({
     type: "turn_failed",
@@ -8153,6 +8154,7 @@ test("markAgentUnread restores error attention on a read errored agent", async (
     error: "Selected model is at capacity.",
   });
   await failed;
+  expect(manager.getAgent(agent.id)?.inbox?.state).toBe("active");
   await manager.clearAgentAttention(agent.id);
 
   await manager.markAgentUnread(agent.id);
@@ -8182,6 +8184,13 @@ test("markAgentUnread dispatches stored attention to every subscriber", async ()
     { workspaceId: "workspace-1" },
   );
   await manager.closeAgent(created.id);
+  await manager.markAgentUnread(created.id);
+  await manager.updateInbox(created.id, () => ({ state: "done" }));
+  const reopened = new AgentStorage(join(workdir, "agents"), logger);
+  expect(await reopened.get(created.id)).toMatchObject({
+    requiresAttention: false,
+    inbox: { state: "done" },
+  });
 
   const firstClientEvents: ManagedAgent[] = [];
   const secondClientEvents: ManagedAgent[] = [];
@@ -8203,6 +8212,7 @@ test("markAgentUnread dispatches stored attention to every subscriber", async ()
     expect(events[0]).toMatchObject({
       id: created.id,
       lifecycle: "closed",
+      inbox: { state: "active" },
       workspaceId: "workspace-1",
       attention: {
         requiresAttention: true,

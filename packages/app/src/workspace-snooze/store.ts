@@ -5,6 +5,7 @@ import { useSessionStore } from "@/stores/session-store";
 export interface SnoozeTarget {
   serverId: string;
   workspaceId: string;
+  agentIds: string[];
   name: string;
   snooze: WorkspaceSnooze | null;
 }
@@ -14,10 +15,24 @@ export const useSnoozeDialog = create<{ target: SnoozeTarget | null; close: () =
     close: () => set({ target: null }),
   }),
 );
-export function openWorkspaceSnooze(serverId: string, workspaceId: string): void {
+export function openWorkspaceSnooze(
+  serverId: string,
+  workspaceId: string,
+  agentIds: string[],
+): void {
   const workspace = useSessionStore.getState().sessions[serverId]?.workspaces.get(workspaceId);
-  if (!workspace) return;
+  if (!workspace || !agentIds.length) return;
+  const agent =
+    agentIds.length === 1
+      ? useSessionStore.getState().sessions[serverId]?.agents.get(agentIds[0])
+      : undefined;
   useSnoozeDialog.setState({
-    target: { serverId, workspaceId, name: workspace.name, snooze: workspace.snooze ?? null },
+    target: {
+      serverId,
+      workspaceId,
+      agentIds,
+      name: agent?.title ?? workspace.name,
+      snooze: agent?.inbox?.state === "snoozed" ? agent.inbox.snooze : null,
+    },
   });
 }

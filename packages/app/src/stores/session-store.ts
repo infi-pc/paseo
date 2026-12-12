@@ -111,6 +111,7 @@ export interface Agent {
   options?: ProviderOptions;
   controls?: AgentOptionControl[];
   thinkingOptionId?: string | null;
+  inbox?: import("@getpaseo/protocol/workspace-status-snooze").SessionInbox;
   requiresAttention?: boolean;
   attentionReason?: "finished" | "error" | "permission" | null;
   attentionTimestamp?: Date | null;

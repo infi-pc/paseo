@@ -1,3 +1,4 @@
+import { SessionInboxSchema } from "@getpaseo/protocol/workspace-status-snooze";
 import { promises as fs, type Dirent } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -91,6 +92,7 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   previousSessions: z.array(PERSISTENCE_HANDLE_OBJECT_SCHEMA).optional(),
   sessionMetrics: z.array(AgentMetricSchema).optional(),
   lastError: z.string().nullable().optional(),
+  inbox: SessionInboxSchema.optional(),
   requiresAttention: z.boolean().optional(),
   attentionReason: z.enum(["finished", "error", "permission"]).nullable().optional(),
   attentionTimestamp: z.string().nullable().optional(),

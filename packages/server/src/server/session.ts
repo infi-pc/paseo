@@ -4017,6 +4017,8 @@ export class Session {
 
   private dispatchSnoozeMessage(msg: SessionInboundMessage): Promise<void> | undefined {
     switch (msg.type) {
+      case "agent.inbox.update.request":
+        return this.updateSessionInbox(msg);
       // FORK(workspace-snooze): workspace scheduling RPCs.
       case "workspace.snooze.status.discover.request":
         return this.handleStatusSnoozeDiscover(msg);
@@ -4916,12 +4918,54 @@ export class Session {
     }
   }
 
+  private async updateSessionInbox({
+    agentId,
+    action,
+    requestId,
+  }: Extract<SessionInboundMessage, { type: "agent.inbox.update.request" }>) {
+    let error: string | null = null;
+    try {
+      const service = this.workspaceSnoozeService;
+      if (!service) throw new Error("Session Inbox unavailable");
+      switch (action.kind) {
+        case "done":
+          await this.agentManager.updateInbox(agentId, () => ({ state: "done" }));
+          break;
+        case "read":
+          await this.agentManager.clearAgentAttention(agentId);
+          break;
+        case "unread":
+          await this.agentManager.markAgentUnread(agentId);
+          break;
+        case "restore":
+          await this.agentManager.updateInbox(agentId, (current) => {
+            if (action.expectedSnoozeId) {
+              if (current?.state !== "snoozed") return current;
+              if (current.snooze.id !== action.expectedSnoozeId) throw new Error("Snooze changed");
+            }
+            return { state: "active", resurfacedAt: new Date().toISOString() };
+          });
+          break;
+        case "snooze":
+          if (action.config.mode === "status") await service.setStatus(agentId, action.config);
+          else await service.set(agentId, action.config);
+          break;
+        case "check":
+          await service.checkNow(agentId);
+          break;
+      }
+    } catch (cause) {
+      error = getErrorMessage(cause);
+    }
+    this.emit({ type: "agent.inbox.update.response", payload: { requestId, error } });
+  }
+
   private async handleStatusSnoozeDiscover(
     msg: Extract<SessionInboundMessage, { type: "workspace.snooze.status.discover.request" }>,
   ): Promise<void> {
     try {
       if (!this.workspaceSnoozeService) throw new Error("Workspace snoozing unavailable");
-      const result = await this.workspaceSnoozeService.discoverStatus(msg.workspaceId);
+      const result = await this.workspaceSnoozeService.discoverStatus(msg.workspaceId, msg.agentId);
       this.emit({
         type: "workspace.snooze.status.discover.response",
         payload: { requestId: msg.requestId, ...result },
@@ -4951,17 +4995,7 @@ export class Session {
       }
     >,
   ): Promise<void> {
-    let error: string | null = null;
-    try {
-      if (!this.workspaceSnoozeService) throw new Error("Workspace snoozing unavailable");
-      if (msg.type === "workspace.snooze.status.set.request")
-        await this.workspaceSnoozeService.setStatus(msg.workspaceId, msg.snooze);
-      else if (msg.type === "workspace.snooze.set.request")
-        await this.workspaceSnoozeService.set(msg.workspaceId, msg.snooze, msg.expectedSnoozeId);
-      else await this.workspaceSnoozeService.checkNow(msg.workspaceId);
-    } catch (cause) {
-      error = getErrorMessage(cause);
-    }
+    const error = "Update Paseo to snooze individual sessions";
     this.emit({
       type: (
         {

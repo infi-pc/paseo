@@ -4,12 +4,11 @@ import { useSessionStore } from "@/stores/session-store";
 import { sendOsNotification } from "@/utils/os-notifications";
 import { useToast } from "@/contexts/toast-context";
 import { Button } from "@/components/ui/button";
-import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
+import { navigateToAgent } from "@/utils/navigate-to-agent";
 
 export function useWorkspaceSnoozeNotifications(serverId: string, client: DaemonClient) {
-  // COMPAT(workspaceSnoozing): added in v0.11, remove gate after 2027-04-06.
   const supported = useSessionStore(
-    (state) => state.sessions[serverId]?.serverInfo?.features?.workspaceSnoozing === true,
+    (state) => state.sessions[serverId]?.serverInfo?.features?.sessionInbox === true,
   );
   const toast = useToast();
   useEffect(() => {
@@ -19,11 +18,12 @@ export function useWorkspaceSnoozeNotifications(serverId: string, client: Daemon
       snapshot: () => {},
       update: (message) => {
         if (message.type !== "workspace.snooze.woke" || !message.payload.shouldNotify) return;
-        const { title, body, workspaceId } = message.payload;
-        void sendOsNotification({ title, body, data: { serverId, workspaceId } })
+        const { title, body, agentId } = message.payload;
+        if (!agentId) return;
+        void sendOsNotification({ title, body, data: { serverId, agentId } })
           .then((sent) => {
             if (!sent)
-              toast.show(<WakeToast serverId={serverId} workspaceId={workspaceId} title={title} />);
+              toast.show(<WakeToast serverId={serverId} agentId={agentId} title={title} />);
             return;
           })
           .catch(() => toast.show(title));
@@ -38,17 +38,14 @@ export function useWorkspaceSnoozeNotifications(serverId: string, client: Daemon
 
 function WakeToast({
   serverId,
-  workspaceId,
+  agentId,
   title,
 }: {
   serverId: string;
-  workspaceId: string;
+  agentId: string;
   title: string;
 }) {
-  const open = useCallback(
-    () => navigateToWorkspace({ serverId, workspaceId }),
-    [serverId, workspaceId],
-  );
+  const open = useCallback(() => navigateToAgent({ serverId, agentId }), [serverId, agentId]);
   return (
     <Button variant="ghost" onPress={open}>
       {title}

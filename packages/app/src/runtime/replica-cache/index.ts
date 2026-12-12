@@ -1,3 +1,4 @@
+import { SessionInboxSchema } from "@getpaseo/protocol/workspace-status-snooze";
 import { DiffStatSchema } from "@getpaseo/protocol/diff-stat";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { findMountedWindowStart } from "@/agent-stream/history-window";
@@ -294,6 +295,7 @@ const StoredAgentSnapshotSchema = z.strictObject({
   metadata: z.record(z.string(), z.unknown() as z.ZodType<JsonValue>),
   // Optional: clients without background_agents never received a background agent to cache.
   background: z.boolean().optional(),
+  inbox: SessionInboxSchema.optional(),
   requiresAttention: z.boolean().optional(),
   attentionReason: z.enum(["finished", "error", "permission"]).nullable().optional(),
   attentionTimestamp: IsoDateSchema.nullable().optional(),
@@ -819,6 +821,7 @@ function serializeAgent(agent: Agent): StoredAgent {
     labels: agent.labels,
     metadata: agent.metadata ?? {},
     ...(agent.background ? { background: true } : {}),
+    inbox: agent.inbox,
     requiresAttention: agent.requiresAttention ?? false,
     backgroundWork: agent.backgroundWork,
     waitingOn: agent.waitingOn,

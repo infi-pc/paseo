@@ -2,18 +2,15 @@ import { isWorkspaceRootAgent } from "@/subagents/policies";
 import type { Agent } from "@/stores/session-store";
 import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
 
-export const INBOX_ACTIVITY_WINDOW_MS = 48 * 60 * 60 * 1000;
-
 export interface SessionActivity {
   lastActivityAt: number;
-  unread: boolean;
 }
 
 export interface ActivitySource {
   serverId: string;
   agents: ReadonlyMap<
     string,
-    Pick<Agent, "id" | "workspaceId" | "archivedAt" | "lastActivityAt" | "requiresAttention"> &
+    Pick<Agent, "id" | "workspaceId" | "archivedAt" | "lastActivityAt"> &
       Partial<Pick<Agent, "turn" | "lastUserMessageAt" | "createdAt">>
   >;
 }
@@ -31,19 +28,10 @@ export function buildSessionActivity(
       const timestamp = navigationActivityDate(agent);
       activity.set(key, {
         lastActivityAt: Math.max(previous?.lastActivityAt ?? 0, timestamp.getTime()),
-        unread: Boolean(previous?.unread || agent.requiresAttention),
       });
     }
   }
   return activity;
-}
-
-export function retainSessionKeys(
-  previous: ReadonlySet<string>,
-  eligible: ReadonlySet<string>,
-): ReadonlySet<string> {
-  if ([...eligible].every((key) => previous.has(key))) return previous;
-  return new Set([...previous, ...eligible]);
 }
 
 export function sortBySessionActivity(
@@ -68,8 +56,10 @@ export function groupMainFolderWorkspaces<T extends { workspaceKind: string }>(
   ];
 }
 
-export type InboxSection = "inbox" | "snoozed";
+export type InboxSection = "inbox" | "snoozed" | "done";
 export interface SidebarSession {
+  inbox?: Agent["inbox"];
+  failed?: boolean;
   id: string;
   serverId: string;
   title: string;
@@ -89,6 +79,9 @@ export type NavigationAgent = Pick<
   | "pendingPermissions"
   | "turn"
   | "requiresAttention"
+  | "inbox"
+  | "attentionReason"
+  | "background"
   | "lastActivityAt"
   | "createdAt"
   | "lastUserMessageAt"
@@ -118,7 +111,7 @@ export function buildWorkspaceSessions(
   for (const { serverId, agents } of sources) {
     const roots = new Map<string, SidebarSession>();
     for (const agent of agents.values()) {
-      if (agent.archivedAt || !agent.workspaceId) continue;
+      if (agent.archivedAt || agent.background || !agent.workspaceId) continue;
       const parent = agent.parentAgentId ? agents.get(agent.parentAgentId) : undefined;
       if (!isWorkspaceRootAgent(agent, parent)) continue;
       const blocked = agent.pendingPermissions.length > 0;
@@ -126,6 +119,8 @@ export function buildWorkspaceSessions(
         id: agent.id,
         serverId,
         title: agent.title ?? "",
+        inbox: agent.inbox,
+        failed: agent.attentionReason === "error",
         blocked,
         running: !blocked && agent.turn.phase === "open",
         unread: Boolean(agent.requiresAttention),
@@ -150,7 +145,7 @@ function contributeDescendantWork(
 ): void {
   // Same-workspace descendants contribute work, but their attention remains in the track.
   for (const agent of agents.values()) {
-    if (agent.archivedAt || agent.turn.phase !== "open" || agent.pendingPermissions.length > 0)
+    if (agent.archivedAt || (agent.turn.phase !== "open" && !agent.pendingPermissions.length))
       continue;
     const visited = new Set<string>();
     let current = agent;
@@ -159,26 +154,54 @@ function contributeDescendantWork(
       const parent = agents.get(current.parentAgentId);
       if (!parent || parent.workspaceId !== agent.workspaceId) break;
       const root = roots.get(parent.id);
-      if (root && !root.blocked) root.running = true;
+      if (root && agent.pendingPermissions.length) {
+        root.blocked = true;
+        root.running = false;
+      } else if (root && !root.blocked) root.running = true;
       current = parent;
     }
   }
 }
 
-export function workspaceSection(workspace: SidebarWorkspaceEntry): InboxSection {
-  return workspace.snooze ? "snoozed" : "inbox";
+export function inboxTime(session: SidebarSession) {
+  const state = session.inbox;
+  if (state?.state === "snoozed") {
+    const config = state.snooze.config;
+    return Date.parse(
+      config.mode === "time" ? config.wakeAt : (config.deadlineAt ?? state.snooze.nextCheckAt),
+    );
+  }
+  return Math.max(
+    session.lastActivityAt,
+    state?.state === "active" && state.resurfacedAt ? Date.parse(state.resurfacedAt) : 0,
+  );
 }
 
-export function sessionIsVisible(
-  session: SidebarSession,
-  now: number,
-  selectedId?: string,
-): boolean {
-  return (
-    session.running ||
-    session.blocked ||
-    session.unread ||
-    session.id === selectedId ||
-    session.lastActivityAt >= now - INBOX_ACTIVITY_WINDOW_MS
+export function buildInboxSections(
+  workspaces: readonly SidebarWorkspaceEntry[],
+  sessions: ReadonlyMap<string, SidebarSession[]>,
+  showDone: boolean,
+  collapsed: ReadonlySet<string>,
+) {
+  const all = workspaces.flatMap((workspace) =>
+    (sessions.get(workspace.workspaceKey) ?? []).map((session) => ({ session, workspace })),
   );
+  return (["inbox", "snoozed", "done"] as const)
+    .filter((id) => id !== "done" || showDone)
+    .map((id) => {
+      const items = all
+        .filter(
+          ({ session }) =>
+            (session.blocked || !session.inbox || session.inbox.state === "active"
+              ? "inbox"
+              : session.inbox.state) === id,
+        )
+        .sort(
+          (a, b) =>
+            (inboxTime(a.session) - inboxTime(b.session)) * (id === "snoozed" ? 1 : -1) ||
+            a.session.serverId.localeCompare(b.session.serverId) ||
+            a.session.id.localeCompare(b.session.id),
+        );
+      return { id, items, collapsed: id !== "inbox" && collapsed.has("inbox:" + id) };
+    });
 }

@@ -134,6 +134,7 @@ export function toStoredAgentRecord(
     persistence,
     ...projectSessionMetrics(agent.sessionMetrics),
     lastError: agent.lastError ?? undefined,
+    inbox: agent.inbox,
     requiresAttention: agent.attention.requiresAttention,
     attentionReason: agent.attention.requiresAttention ? agent.attention.attentionReason : null,
     attentionTimestamp: agent.attention.requiresAttention
@@ -228,6 +229,7 @@ export function toAgentPayload(
   }
 
   // Handle attention state
+  payload.inbox = agent.inbox;
   payload.requiresAttention = agent.attention.requiresAttention;
   if (agent.attention.requiresAttention) {
     payload.attentionReason = agent.attention.attentionReason;
@@ -376,6 +378,7 @@ export function buildStoredAgentPayload(
     persistence,
     title: record.title ?? null,
     ...responseMetadataFields(record.responseMetadata),
+    inbox: record.inbox,
     requiresAttention: record.requiresAttention ?? false,
     attentionReason: record.attentionReason ?? null,
     attentionTimestamp: record.attentionTimestamp ?? null,
@@ -410,6 +413,7 @@ export function toAgentListItemPayload(agent: AgentSnapshotPayload): AgentListIt
     updatedAt: agent.updatedAt,
     lastUserMessageAt: agent.lastUserMessageAt,
     archivedAt: agent.archivedAt ?? null,
+    inbox: agent.inbox,
     requiresAttention: agent.requiresAttention ?? false,
     attentionReason: agent.attentionReason ?? null,
     attentionTimestamp: agent.attentionTimestamp ?? null,

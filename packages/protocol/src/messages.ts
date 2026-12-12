@@ -1,6 +1,9 @@
 // FORK(workspace-snooze): deterministic status watches use additive wire fields.
 import {
   StatusSnoozeSchema,
+  SessionInboxSchema,
+  SessionInboxRequestSchema,
+  SessionInboxResponseSchema,
   StatusSnoozeDiscoverRequestSchema,
   StatusSnoozeDiscoverResponseSchema,
   StatusSnoozeSetRequestSchema,
@@ -1146,6 +1149,7 @@ export const AgentSnapshotPayloadSchema = z.object({
   responseMetadata: AgentResponseMetadataSchema.optional(),
   labels: z.record(z.string(), z.string()).default({}),
   metadata: EntityMetadataSchema.optional(),
+  inbox: SessionInboxSchema.optional(),
   requiresAttention: z.boolean().optional(),
   attentionReason: z.enum(["finished", "error", "permission"]).nullable().optional(),
   attentionTimestamp: z.string().nullable().optional(),
@@ -1182,6 +1186,7 @@ export const AgentListItemPayloadSchema = z.object({
   updatedAt: z.string(),
   lastUserMessageAt: z.string().nullable(),
   archivedAt: z.string().nullable().optional(),
+  inbox: SessionInboxSchema.optional(),
   requiresAttention: z.boolean().optional(),
   attentionReason: z.enum(["finished", "error", "permission"]).nullable().optional(),
   attentionTimestamp: z.string().nullable().optional(),
@@ -4233,6 +4238,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceMetadataUpdateRequestSchema,
   WorkspacePinSetRequestSchema,
   // FORK(workspace-snooze): snooze control RPCs.
+  SessionInboxRequestSchema,
   WorkspaceSnoozeSetRequestSchema,
   WorkspaceSnoozeCheckRequestSchema,
   StatusSnoozeDiscoverRequestSchema,
@@ -4849,6 +4855,7 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(workspacePinning): added in v0.1.107, remove gate after 2027-01-12.
         workspacePinning: z.boolean().optional(),
         // FORK(workspace-snooze): one feature gate for clients.
+        sessionInbox: z.boolean().optional(),
         workspaceSnoozing: z.boolean().optional(),
         workspaceSnoozeDeadlines: z.boolean().optional(),
         workspaceStatusSnoozing: z.boolean().optional(),
@@ -8881,6 +8888,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentMetadataUpdateResponseSchema,
   WorkspaceMetadataUpdateResponseSchema,
   WorkspacePinSetResponseSchema,
+  SessionInboxResponseSchema,
   // FORK(workspace-snooze): responses and opt-in wake event.
   WorkspaceSnoozeSetResponseSchema,
   WorkspaceSnoozeCheckResponseSchema,

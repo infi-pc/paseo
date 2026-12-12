@@ -140,7 +140,7 @@ Commits are the fork commits that built the feature (`git show --stat <sha>` for
 
 - Owns: `packages/app/src/components/sidebar/navigation/`.
 - Wires into: sidebar shell, shared projection and shortcuts, group visibility, navigation actions, display preferences, desktop width calculation, and English resources.
-- Keeps open work accounted for in Running, Inbox, or Snoozed; session shortcuts reuse host agents and existing read state. Deadline-aware snooze and the send dialog share the existing workspace snooze owner.
+- Inbox and its shortcuts follow individual host sessions. Projects retain workspace grouping.
 - Desktop project rail and compact drawer picker share selection. See [Inbox and project navigation](mobile-panels.md#inbox-and-project-navigation) for the activity and retention contract.
 
 ### Codex MCP consent for a session
@@ -148,11 +148,10 @@ Commits are the fork commits that built the feature (`git show --stat <sha>` for
 - Wires into: `codex-app-server-agent.ts`, its provider test suite, `agent-stream/view.tsx`, and English permission labels.
 - Remembers identical MCP consent prompts in the live agent session; closing or resuming the agent requires consent again. Data collection forms remain interactive.
 
-### Workspace snoozing
+### Session snoozing
 
 - Owns: `packages/protocol/src/workspace-snooze.ts`, `packages/protocol/src/workspace-status-snooze.ts`, `packages/server/src/server/workspace-snooze/`, `packages/app/src/workspace-snooze/`.
-- Wires into: workspace registry and directory payloads, session RPCs and permissions, daemon bootstrap and notification delivery, GitHub polling, Linear reads, auto-archive-on-merge, sidebar menus and group limits, app notification routing, and English resources.
-- Inbox keeps timed, Luna-evaluated and status-change snoozes in a separate section. Project rows put awake workspaces first. See [workspace snoozing](agent-lifecycle.md#workspace-snoozing).
+- Wires into agent persistence, session RPCs, notifications, status polling, sidebar actions and the send dialog. See [session snoozing](agent-lifecycle.md#session-snoozing).
 
 ### Multiple transcripts in New Agent drafts
 

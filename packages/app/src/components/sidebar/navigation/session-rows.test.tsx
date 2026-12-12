@@ -2,19 +2,28 @@
  * @vitest-environment jsdom
  */
 import React from "react";
+import { navigateToAgent } from "@/utils/navigate-to-agent";
+import { ActionRegistryProvider, createActionRegistry, createActionScopeStore } from "@/actions";
 import { act } from "@testing-library/react";
 import { createRoot, type Root } from "react-dom/client";
 import { Pressable, View } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
+import { buildInboxSections } from "./model";
 import type { InboxSection, SidebarSession } from "./model";
 import {
+  SessionRow,
   SidebarSessionsContext,
   WorkspaceLeadingSessionToggle,
   WorkspaceSessionRows,
 } from "./session-rows";
 
+// jsdom has no native gesture recognizer.
+vi.mock("react-native-gesture-handler/ReanimatedSwipeable", () => ({
+  default: View,
+  SwipeDirection: { RIGHT: "right", LEFT: "left" },
+}));
 const compactState = vi.hoisted(() => ({ value: false }));
 
 vi.mock(import("@/constants/layout"), async (importOriginal) => {
@@ -100,23 +109,27 @@ function renderHarness({
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
+  const scopes = createActionScopeStore();
+  const actions = createActionRegistry({ scopes });
   const contextValue = makeSessionsContextValue(workspace.workspaceKey, sessions);
 
   const renderTree = (hovered: boolean) => {
     act(() => {
       root.render(
-        <SidebarSessionsContext.Provider value={contextValue}>
-          <Pressable onPress={onRowPress} testID="outer-row">
-            <WorkspaceLeadingSessionToggle
-              workspaceKey={workspace.workspaceKey}
-              section={section}
-              isHovered={hovered}
-            >
-              <View testID="leading-icon" />
-            </WorkspaceLeadingSessionToggle>
-          </Pressable>
-          <WorkspaceSessionRows workspace={workspace} section={section} />
-        </SidebarSessionsContext.Provider>,
+        <ActionRegistryProvider actions={actions} scopes={scopes}>
+          <SidebarSessionsContext.Provider value={contextValue}>
+            <Pressable onPress={onRowPress} testID="outer-row">
+              <WorkspaceLeadingSessionToggle
+                workspaceKey={workspace.workspaceKey}
+                section={section}
+                isHovered={hovered}
+              >
+                <View testID="leading-icon" />
+              </WorkspaceLeadingSessionToggle>
+            </Pressable>
+            <WorkspaceSessionRows workspace={workspace} section={section} />
+          </SidebarSessionsContext.Provider>
+        </ActionRegistryProvider>,
       );
     });
   };
@@ -259,4 +272,82 @@ describe("WorkspaceSessionRows and WorkspaceLeadingSessionToggle", () => {
     expect(container.querySelector('[data-testid="leading-icon"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="sidebar-session-srv-sess-1"]')).toBeNull();
   });
+});
+
+it("orders conversations across workspaces, keeps old read sessions, and isolates reminders", () => {
+  const a = makeWorkspace("a"),
+    b = makeWorkspace("b");
+  function asleep(id: string, wakeAt: number): SidebarSession {
+    const stamp = new Date(wakeAt).toISOString();
+    return makeSession({
+      id,
+      inbox: {
+        state: "snoozed",
+        snooze: {
+          id,
+          createdAt: stamp,
+          nextCheckAt: stamp,
+          lastCheck: null,
+          config: { mode: "time", wakeAt: stamp, timezone: "UTC" },
+        },
+      },
+    });
+  }
+  const sessions = new Map([
+    [
+      a.workspaceKey,
+      [
+        makeSession({ id: "old", lastActivityAt: 1 }),
+        makeSession({ id: "new", lastActivityAt: 3 }),
+        asleep("later", 30),
+        makeSession({ id: "completed", inbox: { state: "done" } }),
+      ],
+    ],
+    [
+      b.workspaceKey,
+      [
+        makeSession({ id: "between", lastActivityAt: 2 }),
+        asleep("next", 20),
+        makeSession({
+          id: "woke",
+          lastActivityAt: 1,
+          inbox: { state: "active", resurfacedAt: new Date(4).toISOString() },
+        }),
+      ],
+    ],
+  ]);
+  const sections = buildInboxSections([a, b], sessions, true, new Set(["inbox:done"]));
+  expect(sections.map((s) => s.items.map((item) => item.session.id))).toEqual([
+    ["woke", "new", "between", "old"],
+    ["next", "later"],
+    ["completed"],
+  ]);
+  expect(sections[2].collapsed).toBe(true);
+  expect(buildInboxSections([a, b], sessions, false, new Set())).toHaveLength(2);
+});
+
+it("shows workspace context and opens the exact Inbox session", () => {
+  const workspace = makeWorkspace();
+  const session = makeSession({ id: "older" });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  mounted.push({ root, container });
+  const scopes = createActionScopeStore();
+  const actions = createActionRegistry({ scopes });
+  const presentation = Object.freeze({ icon: null });
+  act(() =>
+    root.render(
+      <ActionRegistryProvider actions={actions} scopes={scopes}>
+        <SessionRow workspace={workspace} session={session} inbox={presentation} />
+      </ActionRegistryProvider>,
+    ),
+  );
+  const row = container.querySelector('[data-testid="sidebar-session-srv-older"]');
+  expect(row?.textContent).toContain(session.title);
+  expect(row?.textContent).toContain(workspace.name);
+  act(() => {
+    row?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  expect(navigateToAgent).toHaveBeenCalledWith({ agentId: session.id, serverId: "srv" });
 });

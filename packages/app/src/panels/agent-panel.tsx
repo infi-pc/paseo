@@ -1322,7 +1322,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   const handleFocusInput = useCallback((focus: () => void) => {
     focusComposerRef.current = focus;
   }, []);
-  const snoozedSend = useSnoozedSend(serverId, workspaceId, toastApi.error);
+  const snoozedSend = useSnoozedSend(serverId, agentId, toastApi.error);
   const recommendedPromptActions = useMemo<RecommendedPromptActions>(
     () => ({
       send: async (prompt) => {
