@@ -26,6 +26,7 @@ type WorkspaceSetupDaemonClient = Pick<
   | "listTerminals"
   | "listProjects"
   | "listWorkspaceScripts"
+  | "startWorkspaceScriptWithStatus"
   | "observeEvents"
   | "removeProject"
   | "subscribeRawMessages"

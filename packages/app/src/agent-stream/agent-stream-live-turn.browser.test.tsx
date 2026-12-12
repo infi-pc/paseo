@@ -150,7 +150,7 @@ describe("AgentStreamView live expanded turn rail", () => {
     mountStream(<AgentStreamView {...baseProps("agent-live-1", [prompt, call1], [], true)} />);
 
     expect(container.querySelectorAll('[data-testid="turn-summary"]').length).toBe(1);
-    expect(container.textContent).toContain("cat src/webhooks.ts");
+    expect(container.textContent).toContain("Read webhooks.ts");
 
     act(() =>
       root.render(
@@ -179,7 +179,7 @@ describe("AgentStreamView live expanded turn rail", () => {
     );
 
     expect(container.querySelectorAll('[data-testid="turn-summary"]').length).toBe(1);
-    expect(container.textContent).not.toContain("cat src/webhooks.ts");
+    expect(container.textContent).not.toContain("Read webhooks.ts");
     await vi.waitFor(() => {
       expect(container.textContent).toContain("Increased the webhook delivery timeout.");
     });
@@ -230,7 +230,7 @@ describe("AgentStreamView live expanded turn rail", () => {
       ),
     );
 
-    expect(container.textContent).toContain("cat src/webhooks.ts");
+    expect(container.textContent).toContain("Read webhooks.ts");
     expect(container.textContent).toContain("WEBHOOK_RETRY_LIMIT=5");
     await vi.waitFor(() => {
       expect(container.textContent).toContain("Updated retry limits.");
@@ -251,7 +251,7 @@ describe("AgentStreamView live expanded turn rail", () => {
     expect(summaryButton).not.toBeNull();
     act(() => summaryButton.click());
 
-    expect(container.textContent).not.toContain("cat src/webhooks.ts");
+    expect(container.textContent).not.toContain("Read webhooks.ts");
 
     // Another tool call arrives while live: stays collapsed because reader collapsed it.
     act(() =>
@@ -275,7 +275,7 @@ describe("AgentStreamView live expanded turn rail", () => {
       ),
     );
 
-    expect(container.textContent).not.toContain("cat src/webhooks.ts");
+    expect(container.textContent).not.toContain("Read webhooks.ts");
     expect(container.textContent).not.toContain("npm test");
   });
 

@@ -150,7 +150,7 @@ describe("ToolCallRunRow", () => {
     expect(loneBadge).not.toBeNull();
     // Lone tool keeps its specific label + command secondary instead of "Ran 1 command".
     expect(loneBadge.textContent).not.toContain("Ran 1 command");
-    expect(loneBadge.textContent).toContain("cat server.log");
+    expect(loneBadge.textContent).toContain("Read server.log");
 
     // Expand tool #1 by pressing the header button.
     const headerButtonBefore = loneBadge.querySelector('[role="button"]') as HTMLElement;

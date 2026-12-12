@@ -700,6 +700,9 @@ export function WorkspaceScriptsButton({
             align="end"
             minWidth={220}
             maxWidth={300}
+            maxHeight={420}
+            scrollable
+            sheetTitle={t("workspace.scripts.title")}
             pages={tunnelPages}
             testID="workspace-scripts-menu"
           >

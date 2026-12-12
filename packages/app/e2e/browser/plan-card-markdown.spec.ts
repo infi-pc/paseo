@@ -96,7 +96,11 @@ test("chat and file preview share the library renderer and resolve file links", 
 });
 async function expectFileLinkTooltip(page: Page, link: Locator, path: string) {
   await link.hover();
-  await expect(page.getByRole("tooltip")).toHaveText(path);
+  const tooltip = page.getByRole("tooltip");
+  await expect(tooltip).toBeVisible();
+  const lines = (await tooltip.innerText()).split("\n");
+  expect(lines[0]).toBe(path);
+  expect(lines[1]).toMatch(/^\/.*\/packages\/app\/src\/说明.md$/);
 }
 
 async function withSharedMarkdownFiles(page: Page, run: () => Promise<void>) {

@@ -1,4 +1,4 @@
-import { revealSidebarProjectWorkspaces } from "../support/helpers/sidebar";
+import { waitForWorkspaceTabsVisible } from "../support/helpers/workspace-tabs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, expect } from "../support/fixtures";
@@ -13,9 +13,9 @@ import { buildHostWorkspaceRoute } from "../../src/utils/host-routes";
 // Exit status uses zsh integration; Ubuntu's global completion prompt must not consume input.
 test.use({ e2eDaemonEnvironment: { SHELL: "/bin/zsh", skip_global_compinit: "1" } });
 
-test("nested package scripts run, appear in the sidebar, and expose their result", async ({
+test("nested package script remains executable by RPC and hidden from the configured script menu", async ({
   page,
-}, testInfo) => {
+}) => {
   const client = await connectWorkspaceSetupClient();
   const manifest = JSON.stringify({
     scripts: {
@@ -35,69 +35,49 @@ test("nested package scripts run, appear in the sidebar, and expose their result
     });
     expect(created.error).toBeFalsy();
     const workspaceId = created.workspace!.id;
-    const project = (await client.listProjects()).projects.find(
-      (candidate) => candidate.projectId === created.workspace!.projectId,
-    );
-    if (!project?.projectKey) throw new Error("Workspace project is missing its project key");
     await page.goto(buildHostWorkspaceRoute(getServerId(), workspaceId));
-    await revealSidebarProjectWorkspaces(page, project.projectKey);
-    await openWorkspaceScriptsMenu(page);
-    const nestedGroup = page.getByTestId("workspace-scripts-group-packages/web/package.json");
-    await expect(nestedGroup).toBeVisible();
-    const scriptId = "package.json:packages%2Fweb%2Fpackage.json:build";
-    const row = page.getByTestId(`workspace-scripts-item-${scriptId}`);
-    await expect(row).not.toBeVisible();
-    await nestedGroup.click();
-    await expect(row).toContainText("build");
-    await page.getByTestId(`workspace-scripts-start-${scriptId}`).click();
-    await expect(
-      page.getByLabel("Script packages/web/build running", { exact: true }).first(),
-    ).toBeVisible();
-    await page.screenshot({ path: testInfo.outputPath("running-package-script.png") });
-    await page.keyboard.press("Escape");
+
+    await waitForWorkspaceTabsVisible(page);
+    const id = "package.json:packages%2Fweb%2Fpackage.json:build";
+    await expect
+      .poll(async () =>
+        (await client.listWorkspaceScripts(workspaceId)).scripts?.map((s) => s.scriptName),
+      )
+      .toContain(id);
+    await expect(page.getByTestId("workspace-scripts-button")).toHaveCount(0);
+    const result = await client.startWorkspaceScriptWithStatus(workspaceId, id);
+    expect(result.error).toBeFalsy();
     await writeFile(join(repo.path, "packages/web/finish"), "done");
     await expect
-      .poll(async () => {
-        const result = await client.listWorkspaceScripts(workspaceId);
-        return result.scripts?.find((script) => script.scriptName === scriptId)?.exitCode;
-      })
+      .poll(
+        async () =>
+          (await client.listWorkspaceScripts(workspaceId)).scripts?.find((s) => s.scriptName === id)
+            ?.exitCode,
+        { timeout: 30000 },
+      )
       .toBe(0);
-    await openWorkspaceScriptsMenu(page);
-    await nestedGroup.click();
-    await expect(row).toContainText("exit 0");
-    await expect(page.getByLabel("Script packages/web/build running", { exact: true })).toHaveCount(
-      0,
-    );
-    await page.screenshot({ path: testInfo.outputPath("completed-package-script.png") });
-
-    await page.keyboard.press("Escape");
     await writeFile(join(repo.path, "packages/web/package.json"), "{");
-    await openWorkspaceScriptsMenu(page);
-    await expect(
-      page.getByTestId("workspace-scripts-item-package.json:package.json:build"),
-    ).toBeVisible();
-    await expect(page.getByRole("menuitem", { name: /Retry/ })).not.toBeVisible();
-    await page.keyboard.press("Escape");
+    const names = async () =>
+      (await client.listWorkspaceScripts(workspaceId)).scripts?.map((script) => script.scriptName);
+    await expect.poll(names).toContain("package.json:package.json:build");
+    await expect.poll(names).not.toContain(id);
     await writeFile(join(repo.path, "packages/web/package.json"), manifest);
-    await openWorkspaceScriptsMenu(page);
-    await nestedGroup.click();
-    await expect(row).toBeVisible();
+    await expect.poll(names).toContain(id);
   } finally {
     await client.close();
     await repo.cleanup();
   }
 });
-
 test("long script lists stay bounded, scroll, and filter by name", async ({ page }, testInfo) => {
   const client = await connectWorkspaceSetupClient();
   const scripts = Object.fromEntries(
     Array.from({ length: 80 }, (_, index) => [
       `task-${String(index).padStart(2, "0")}`,
-      "echo done",
+      { type: "task", command: "echo done" },
     ]),
   );
   const repo = await createTempGitRepo("script-search-", {
-    files: [{ path: "package.json", content: JSON.stringify({ scripts }) }],
+    paseoConfig: { scripts },
   });
   try {
     const created = await client.createWorkspace({
@@ -107,7 +87,7 @@ test("long script lists stay bounded, scroll, and filter by name", async ({ page
     await page.goto(buildHostWorkspaceRoute(getServerId(), created.workspace!.id));
     await openWorkspaceScriptsMenu(page);
     const menu = page.getByTestId("workspace-scripts-menu");
-    const lastRow = page.getByTestId("workspace-scripts-item-package.json:package.json:task-79");
+    const lastRow = page.getByTestId("workspace-scripts-item-task-79");
     await expect(lastRow).toBeAttached();
     const bounds = await menu.boundingBox();
     expect(bounds!.height).toBeLessThanOrEqual(422);
