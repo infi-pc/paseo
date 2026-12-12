@@ -50,6 +50,10 @@ app:
   - "packages/expo-two-way-audio/**"
 
 sdk:
+  - "packages/workflows/**"
+  - "packages/editable-core/**"
+  - "packages/editable-cli/**"
+  - "skills/paseo-plugin/**"
   - "packages/plugin/**"
   - "plugin-examples/**"
   - "public-docs/plugins/**"

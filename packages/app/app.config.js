@@ -1,6 +1,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const pkg = require("./package.json");
+const withAndroidIgnoreBoldText = require("./plugins/with-android-ignore-bold-text");
+const withAndroidSplashWindowBackground = require("./plugins/with-android-splash-window-background");
+const withAndroidTransparentNavigationBar = require("./plugins/with-android-transparent-navigation-bar");
 const withAndroidAsyncStorageSize = require("./plugins/with-android-async-storage-size");
 const withAndroidOptionalCamera = require("./plugins/with-android-optional-camera");
 const withAndroidProfileable = require("./plugins/with-android-profileable");
@@ -126,6 +129,7 @@ export default () => {
       userInterfaceStyle: "automatic",
       newArchEnabled: true,
       ios: {
+        icon: "./assets/images/Paseo.icon",
         supportsTablet: true,
         infoPlist: {
           NSMicrophoneUsageDescription:
@@ -149,6 +153,7 @@ export default () => {
       android: {
         adaptiveIcon: {
           backgroundColor: "#000000",
+          monochromeImage: "./assets/images/android-icon-monochrome.png",
           foregroundImage: "./assets/images/android-icon-foreground.png",
         },
         edgeToEdgeEnabled: true,
@@ -174,6 +179,7 @@ export default () => {
         withPasteInput,
         withAndroidScroll,
         withAndroidDisplayMetrics,
+        withAndroidIgnoreBoldText,
         [withAndroidAsyncStorageSize, 64],
         ...buildProfile.cameraPlugins,
         withAndroidOptionalCamera,
@@ -189,6 +195,8 @@ export default () => {
             },
           },
         ],
+        withAndroidSplashWindowBackground,
+        withAndroidTransparentNavigationBar,
         ...buildProfile.notificationPlugins,
         "expo-audio",
         [

@@ -176,6 +176,16 @@ const test = daemonTest.extend<{
           localStorage.setItem("@paseo:e2e", "1");
           localStorage.setItem("@paseo:e2e-seed-nonce", nonce);
 
+          // Keep the fork's bundled Automations prompt out of unrelated browser scenarios.
+          // Only the disposable daemon gets a decision. Preserve explicit choices on reload.
+          const approvalsKey = "@paseo:plugin-execution-approvals";
+          if (!localStorage.getItem(approvalsKey)) {
+            localStorage.setItem(
+              approvalsKey,
+              JSON.stringify({ [daemon.serverId]: { automations: "approved" } }),
+            );
+          }
+
           const rawExtraHosts = localStorage.getItem(extraHostsKey);
           const extraHosts = rawExtraHosts ? JSON.parse(rawExtraHosts) : [];
 

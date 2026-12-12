@@ -8,7 +8,10 @@ export interface SidebarGroupItem {
 
 export interface SidebarGroupVisibilityInput<T> {
   items: readonly T[];
+  /** "Show more" revealed the rows past the limit. */
   expanded: boolean;
+  /** The container is folded to its header. */
+  collapsed: boolean;
   policy: SidebarGroupVisibilityPolicy<T>;
   /** The workspace the group's rows highlight as selected. Null when no row can be selected. */
   selection: ActiveWorkspaceSelection | null;
@@ -16,20 +19,23 @@ export interface SidebarGroupVisibilityInput<T> {
 
 export interface SidebarGroupVisibility<T> {
   /**
-   * The open workspace when the collapsed limit would hide it. Rendered before `visibleItems`,
-   * out of group order, outside any drag list. Never also present in `visibleItems`.
+   * The open workspace when the limit or a collapsed header would hide it. Rendered before
+   * `visibleItems`, out of group order, outside any drag list. Never also present in
+   * `visibleItems`.
    */
   leadingItem: T | null;
   visibleItems: T[];
   canToggle: boolean;
+  /** How many rows "Show more" reveals. */
+  hiddenCount: number;
 }
 
 export type SidebarGroupVisibilityPolicy<T> =
-  | { kind: "pinned"; isSnoozed: (item: T) => boolean }
+  | { kind: "pinned"; isSnoozed?: (item: T) => boolean }
   | {
       kind: "workspaces";
+      isSnoozed?: (item: T) => boolean;
       getStatusBucket: (item: T) => SidebarStateBucket;
-      isSnoozed: (item: T) => boolean;
     };
 
 // A placement can outrun its entry: a retained sidebar that is inactive (compact layout with the
@@ -56,21 +62,40 @@ function isOpenWorkspace(
   );
 }
 
+/**
+ * The row a collapsed container keeps under its header: the open workspace's, when it is one of
+ * the container's, so you can still see where you are. Pinned, Workspaces, a project or status
+ * group and Archived all fold through here.
+ */
+export function selectCollapsedRow<T extends SidebarGroupItem>(
+  items: readonly T[],
+  selection: ActiveWorkspaceSelection | null,
+): T | null {
+  return items.find((item) => isOpenWorkspace(item, selection)) ?? null;
+}
+
 export function selectSidebarGroupVisibility<T extends SidebarGroupItem>(
   input: SidebarGroupVisibilityInput<T>,
 ): SidebarGroupVisibility<T> {
-  const { items, expanded, policy, selection } = input;
-  // FORK(project-navigation): keep twenty project rows visible, matching pinned groups.
+  const { expanded, policy, selection } = input;
+  const isSnoozed = policy.isSnoozed;
+  const items = isSnoozed
+    ? [...input.items.filter((item) => !isSnoozed(item)), ...input.items.filter(isSnoozed)]
+    : input.items;
+  if (input.collapsed) {
+    return {
+      leadingItem: selectCollapsedRow(items, selection),
+      visibleItems: [],
+      canToggle: false,
+      hiddenCount: 0,
+    };
+  }
   const limit = 20;
   const baseline: T[] = [];
   let leadingItem: T | null = null;
-  let canToggle = false;
+  let hiddenCount = 0;
 
-  const awake = items.filter((item) => !policy.isSnoozed(item));
-  const snoozed = items.filter((item) => policy.isSnoozed(item));
-  // Snoozed workspaces remain accounted for in project panels.
-  canToggle = false;
-  awake.forEach((item, index) => {
+  items.forEach((item, index) => {
     const inBaseline =
       index < limit || (policy.kind === "workspaces" && policy.getStatusBucket(item) !== "done");
     if (inBaseline) {
@@ -78,17 +103,19 @@ export function selectSidebarGroupVisibility<T extends SidebarGroupItem>(
     } else if (leadingItem === null && isOpenWorkspace(item, selection)) {
       leadingItem = item;
     } else {
-      canToggle = true;
+      hiddenCount += 1;
     }
   });
+  const canToggle = hiddenCount > 0;
 
   if (expanded || !canToggle) {
-    return { leadingItem: null, visibleItems: [...awake, ...snoozed], canToggle };
+    return { leadingItem: null, visibleItems: items.slice(), canToggle, hiddenCount };
   }
 
   return {
     leadingItem,
-    visibleItems: [...baseline, ...snoozed],
+    visibleItems: baseline,
     canToggle,
+    hiddenCount,
   };
 }

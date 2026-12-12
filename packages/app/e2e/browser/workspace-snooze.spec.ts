@@ -30,6 +30,13 @@ test.use({
 function row(page: Page, workspaceId: string) {
   return page.getByTestId(`sidebar-workspace-row-${getServerId()}:${workspaceId}`);
 }
+async function expectOnlyInSnoozed(page: Page, workspaceId: string) {
+  const workspace = row(page, workspaceId);
+  await expect(
+    page.getByTestId("sidebar-section-snoozed").locator("..").locator(workspace),
+  ).toBeVisible();
+  await expect(workspace).toHaveCount(1);
+}
 async function openSnooze(page: Page, workspaceId: string) {
   await openWorkspaceContextMenu(page, workspaceId);
   await page.getByTestId(`sidebar-workspace-snooze-${getServerId()}:${workspaceId}`).click();
@@ -47,7 +54,7 @@ test("timed snoozes move to Snoozed, survive reload, and stay visible in project
     await page.screenshot({ path: testInfo.outputPath("snooze-time.png") });
     await page.getByTestId("workspace-snooze-submit").click();
     await expect(page.getByTestId("workspace-snooze-dialog")).toBeHidden();
-    await expect(row(page, workspace.workspaceId)).toHaveCount(0);
+    await expectOnlyInSnoozed(page, workspace.workspaceId);
     await page.reload();
     await selectSidebarProject(page, workspace.projectKey);
     await expect(row(page, workspace.workspaceId)).toBeVisible();
@@ -91,7 +98,7 @@ test("AI snooze keeps checks and deadlines visible and Inbox accounts for Snooze
     await page.getByTestId("workspace-snooze-dialog").getByText("Cancel", { exact: true }).click();
     await workspace.client.setWorkspacePinned(workspace.workspaceId, false);
     await selectSidebarInbox(page);
-    await expect(row(page, workspace.workspaceId)).toHaveCount(0);
+    await expectOnlyInSnoozed(page, workspace.workspaceId);
     await selectSidebarProject(page, workspace.projectKey);
     await expect(row(page, workspace.workspaceId)).toContainText("Snoozed");
   } finally {
@@ -188,7 +195,7 @@ test("session shortcuts open tabs and snooze-on-send cancel preserves the draft"
       wakeAt: new Date(Date.now() + 86400000).toISOString(),
       timezone: "UTC",
     });
-    await expect(row(page, workspace.workspaceId)).toHaveCount(0);
+    await expectOnlyInSnoozed(page, workspace.workspaceId);
     await expect(page.getByTestId("sidebar-section-snoozed")).toContainText("1");
     await composerLocator(page).fill("Keep this draft");
     await composerLocator(page).press("Enter");

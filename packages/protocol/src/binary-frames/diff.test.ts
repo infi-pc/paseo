@@ -1,6 +1,6 @@
 import { emptyChangeBreakdown } from "../diff-stat.js";
 import { expect, test } from "vitest";
-import { decodeDiffFrame, encodeDiffFrame } from "./diff.js";
+import { decodeDiffFrame, encodeDiffFrame, InvalidDiffFrameError } from "./diff.js";
 import { decodeBinaryFrame } from "./demux.js";
 import { decodePluginFrame } from "./plugin.js";
 
@@ -290,4 +290,67 @@ test("negotiated category end frames roundtrip and legacy end frames keep their 
   expect(bytes[0]).toBe(0x43);
   expect(decodeDiffFrame(bytes)).toEqual(extended);
   expect(decodeBinaryFrame(bytes)).toEqual({ kind: "diff", frame: extended });
+});
+test("extended frames validate metadata without accepting partial breakdowns", () => {
+  const end = {
+    opcode: 0x42 as const,
+    slot: 1,
+    revision: 1,
+    omitted: [],
+    diffTooLarge: false,
+    error: null,
+  };
+  // Replace only the JSON payload in an otherwise valid end frame.
+  const header = encodeDiffFrame({ ...end, fileMetadata: {} }).slice(0, -3);
+  for (const text of [
+    "{}!",
+    "[]",
+    '{"a":null}',
+    '{"a":{"targetContentId":5}}',
+    '{"a":{"breakdown":{"code":{"additions":1,"deletions":0}}}}',
+  ]) {
+    const bytes = new TextEncoder().encode(text);
+    expect(() => decodeDiffFrame(Uint8Array.from([...header, bytes.length, ...bytes]))).toThrow(
+      InvalidDiffFrameError,
+    );
+  }
+  const fileMetadata = { ["__proto__"]: { targetContentId: "file" } };
+  expect(decodeDiffFrame(encodeDiffFrame({ ...end, fileMetadata }))).toEqual({
+    ...end,
+    fileMetadata,
+  });
+});
+
+test("roundtrips diffAddition and diffDeletion run styles", () => {
+  const frame = {
+    opcode: 0x41 as const,
+    slot: 0,
+    revision: 1,
+    files: [
+      {
+        path: "changes.diff",
+        hunks: [
+          {
+            oldStart: 1,
+            oldCount: 1,
+            newStart: 1,
+            newCount: 1,
+            lines: [
+              {
+                type: "remove" as const,
+                content: "-old",
+                runs: [{ style: "diffDeletion", length: 4 }],
+              },
+              {
+                type: "add" as const,
+                content: "+new",
+                runs: [{ style: "diffAddition", length: 4 }],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  expect(decodeDiffFrame(encodeDiffFrame(frame))).toEqual(frame);
 });

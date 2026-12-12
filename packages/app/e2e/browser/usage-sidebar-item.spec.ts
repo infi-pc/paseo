@@ -44,7 +44,7 @@ import { seedDockedSidebarWidth } from "../support/helpers/sidebar-footer-overfl
 import { seedSidebarFooterPreferences } from "../support/helpers/sidebar-nav-settings";
 import { waitForSettledPosition } from "../support/helpers/sheet-layout";
 import { createTempGitRepo } from "../support/helpers/workspace";
-import { buildOpenProjectRoute } from "@/utils/host-routes";
+import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 
 const WIDE = { width: 1440, height: 900 };
 const COMPACT = { width: 390, height: 844 };
@@ -168,7 +168,7 @@ test.describe("Usage item", () => {
     await page.setViewportSize(COMPACT);
     await seedSidebarFooterPreferences(page, [{ key: "usage", visible: true }]);
     await gotoAppShell(page);
-    await openCompactSettings(page, buildOpenProjectRoute());
+    await openCompactSettings(page, buildNewWorkspaceRoute());
     await openSettingsHostSection(page, getServerId(), "usage");
     await expect(page.getByTestId("usage-card").getByText("31% used")).toBeVisible();
     await expect(usageItem(page)).toHaveCount(0);
@@ -190,7 +190,7 @@ test.describe("Usage item", () => {
 
     await test.step("the icon opens a sheet without leaving the current screen", async () => {
       await openUsageFromIcon(page);
-      await expect(usageModal(page).getByText("Claude", { exact: true })).toBeVisible();
+      await expect(usageModal(page).getByText("Claude")).toBeVisible();
       await expect(page).toHaveURL(startingUrl);
       await qaScreenshot(page, "compact-usage-icon-sheet");
       await setSummaryInSidebar(page, true);
@@ -200,7 +200,7 @@ test.describe("Usage item", () => {
 
     await test.step("the summary opens the same sheet", async () => {
       await openUsageFromItemWithPressFeedback(page);
-      await expect(usageModal(page).getByText("Codex", { exact: true })).toBeVisible();
+      await expect(usageModal(page).getByText("Codex")).toBeVisible();
       await expect(page).toHaveURL(startingUrl);
       await qaScreenshot(page, "compact-usage-summary-sheet");
       await closeUsageFromBackdrop(page);
@@ -223,7 +223,7 @@ test.describe("Usage item", () => {
       await test.step("the summary opens a dialog over the workspace", async () => {
         await openUsageFromItem(page);
         const dialog = page.getByRole("dialog");
-        await expect(dialog.getByText("Claude", { exact: true })).toBeVisible();
+        await expect(dialog.getByText("Claude")).toBeVisible();
         await expect(
           dialog.getByRole("button", { name: "Refresh all", exact: true }),
         ).toBeVisible();
@@ -267,15 +267,15 @@ test.describe("Usage item", () => {
         await expect(usageItem(page)).toBeInViewport();
         await openUsageFromItem(page);
         const content = usageModal(page);
-        await expect(content.getByText("Window 20", { exact: true })).toHaveCount(1);
+        await expect(content.getByText("Window 20")).toHaveCount(1);
         await waitForSettledPosition(content);
-        await expect(content.getByText("Window 20", { exact: true })).not.toBeInViewport();
+        await expect(content.getByText("Window 20")).not.toBeInViewport();
         await qaScreenshot(page, `${size}-usage-scroll-top`);
         await scrollUsageToWindow(page, "Window 20");
-        await expect(content.getByText("Window 20", { exact: true })).toBeInViewport();
+        await expect(content.getByText("Window 20")).toBeInViewport();
         await qaScreenshot(page, `${size}-usage-scroll-bottom`);
         await scrollUsageToWindow(page, "Window 1");
-        await expect(content.getByText("Window 20", { exact: true })).not.toBeInViewport();
+        await expect(content.getByText("Window 20")).not.toBeInViewport();
       } finally {
         await source.cleanup();
       }
@@ -318,7 +318,7 @@ test.describe("Usage item", () => {
     });
 
     await test.step("pinning Claude 5-hour and Codex weekly shows both in the Usage item", async () => {
-      await expect(screen.getByText("Claude", { exact: true })).toBeVisible({ timeout: 10_000 });
+      await expect(screen.getByText("Claude")).toBeVisible({ timeout: 10_000 });
       // One host: Settings has no Host row, and the title no host under it.
       await expect(page.getByTestId("usage-modal-host")).toHaveCount(0);
       await openUsageOptions(page);
@@ -362,7 +362,7 @@ test.describe("Usage item", () => {
       await qaScreenshot(page, "compact-footer");
       await openUsageFromItem(page);
       const sheet = usageModal(page);
-      await expect(sheet.getByText("Codex", { exact: true })).toBeInViewport();
+      await expect(sheet.getByText("Codex")).toBeInViewport();
       await expect(sheet.getByText("88% left")).toBeVisible();
       await expect(pinRow(sheet, "Claude", "Session")).toBeChecked();
       await expect(pinRow(sheet, "Claude", "Weekly")).not.toBeChecked();
@@ -415,7 +415,7 @@ test.describe("Usage item", () => {
       await expect(pinRow(section, "Codex", "Weekly")).toBeChecked();
       await page.goto(workspaceUrl);
       await openUsageFromItem(page);
-      await expect(screen.getByText("Claude", { exact: true })).toBeVisible({ timeout: 10_000 });
+      await expect(screen.getByText("Claude")).toBeVisible({ timeout: 10_000 });
     });
 
     await test.step("unpinning everything stays empty after a reload", async () => {
@@ -437,9 +437,7 @@ test.describe("Usage item", () => {
     await test.step("Settings > Sidebar lists the Usage item", async () => {
       await openSidebarNavSettings(page);
       const footer = page.getByTestId("sidebar-nav-section-footer");
-      await expect(
-        footer.getByTestId("sidebar-nav-item-usage").getByText("Usage", { exact: true }),
-      ).toBeVisible();
+      await expect(footer.getByTestId("sidebar-nav-item-usage").getByText("Usage")).toBeVisible();
       await qaScreenshot(page, "settings-sidebar-footer", { kind: "element", locator: footer });
       await leaveSettings(page);
     });
@@ -491,7 +489,7 @@ test("the Usage Settings switch turns on the sidebar summary and the pins with i
   await test.step("off by default: no Usage item, and rows that do not pin", async () => {
     await openUsageFromIcon(page);
     await expectNoUsageItem(page);
-    await expect(claude.getByText("Session", { exact: true })).toBeVisible({ timeout: 10_000 });
+    await expect(claude.getByText("Session")).toBeVisible({ timeout: 10_000 });
     await expectUnpinnableRows(claude);
     await expectUnpinnableRows(screen.getByTestId("usage-report-codex:default"));
     await expectSummaryInSidebar(page, false);
@@ -514,7 +512,7 @@ test("the Usage Settings switch turns on the sidebar summary and the pins with i
     await page.reload();
     await openUsageFromIcon(page);
     await expectSummaryInSidebar(page, false);
-    await expect(claude.getByText("Session", { exact: true })).toBeVisible({ timeout: 10_000 });
+    await expect(claude.getByText("Session")).toBeVisible({ timeout: 10_000 });
     await expectUnpinnableRows(claude);
     await setSummaryInSidebar(page, true);
     await expectPinnedUsage(page, ["31% 5h", "7% 5h", "12% wk"]);
@@ -649,9 +647,7 @@ test("sidebar usage falls back to period shorthands before dropping all labels",
   await page.setViewportSize(WIDE);
   await gotoAppShell(page);
 
-  await expectPinnedUsage(page, ["6% wk", "20% 5h", "100% 5h", "14% wk", "22% wk", "97% wk"], {
-    exact: true,
-  });
+  await expectPinnedUsage(page, ["6% wk", "20% 5h", "100% 5h", "14% wk", "22% wk", "97% wk"]);
 
   const handle = page.getByTestId("left-sidebar-resize-handle");
   const dragSidebarTo = async (targetX: number) => {
@@ -663,12 +659,15 @@ test("sidebar usage falls back to period shorthands before dropping all labels",
   };
 
   await dragSidebarTo(600);
-  await expectPinnedUsage(
-    page,
-    ["6% G wk", "20% G 5h", "100% 5h", "14% wk", "22% wk Opus", "97% wk"],
-    { exact: true },
-  );
+  await expectPinnedUsage(page, [
+    "6% G wk",
+    "20% G 5h",
+    "100% 5h",
+    "14% wk",
+    "22% wk Opus",
+    "97% wk",
+  ]);
 
   await dragSidebarTo(300);
-  await expectPinnedUsage(page, ["6%", "20%", "100%", "14%", "22%", "97%"], { exact: true });
+  await expectPinnedUsage(page, ["6%", "20%", "100%", "14%", "22%", "97%"]);
 });

@@ -250,7 +250,7 @@ async function hydrateAgentTimeline(client: DaemonClient, agentId: string) {
         ...(entry.turnId ? { turnId: entry.turnId } : {}),
       },
       timestamp: new Date(entry.timestamp),
-      timelineCursor: { epoch: page.epoch, seq: entry.seqEnd },
+      timelineCursor: { epoch: page.epoch, seq: entry.seqEnd, anchorSeq: entry.seqStart },
     })),
     { source: "canonical" },
   );
@@ -361,7 +361,7 @@ export function useEditableChat({ serverId, agentId, onTurnFinished }: UseEditab
         head: streamRef.current.head,
         event,
         timestamp: new Date(timestamp),
-        timelineCursor: epoch && seq !== undefined ? { epoch, seq } : undefined,
+        timelineCursor: epoch && seq !== undefined ? { epoch, seq, anchorSeq: seq } : undefined,
       });
       if (result.changedTail || result.changedHead) {
         commitStream(result.tail, result.head);

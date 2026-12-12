@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { View, Text } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
-import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
+import { AdaptiveModalSheet, SheetHeaderSubtitle } from "@/components/adaptive-modal-sheet";
 import { Button } from "@/components/ui/button";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -107,7 +107,10 @@ function SnoozeDialog({ target, onClose }: { target: SnoozeTarget; onClose: () =
     [model],
   );
   const header = useMemo(
-    () => ({ title: t("workspaceSnooze.title"), subtitle: target.name }),
+    () => ({
+      title: t("workspaceSnooze.title"),
+      subtitle: <SheetHeaderSubtitle text={target.name} />,
+    }),
     [t, target.name],
   );
   const footer = useMemo(

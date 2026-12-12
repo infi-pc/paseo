@@ -228,10 +228,9 @@ describe("tool-call descriptions in the real manager", () => {
     });
     await restored.resumeAgentFromPersistence(handle, { provider: "codex", cwd: dir }, source.id);
     cleanup.push(() => restored.closeAgent(source.id));
-    await restored.hydrateTimelineFromProvider(source.id);
-    const calls = restored
-      .getTimeline(source.id)
-      .filter((item) => item.type === "tool_call" && item.status === "completed");
+    const calls = (await restored.getTimeline(source.id)).filter(
+      (item) => item.type === "tool_call" && item.status === "completed",
+    );
     expect(calls).toHaveLength(1);
     expect(readToolCallSummary(calls[0].metadata)).toBe("Printed a greeting.");
     expect(restoredTargets).toEqual([]);
@@ -239,8 +238,10 @@ describe("tool-call descriptions in the real manager", () => {
 
   it("rejects results from an obsolete timeline epoch", async () => {
     const { manager, targets, source, store } = await setup();
-    await manager.hydrateTimelineFromProvider(source.id, { force: true });
-    await manager.applyToolCallSummary(targets[0], "Obsolete description.");
+    await manager.applyToolCallSummary(
+      { ...targets[0], epoch: "obsolete" },
+      "Obsolete description.",
+    );
     expect(store.recent(source.id)).toEqual([]);
   });
 

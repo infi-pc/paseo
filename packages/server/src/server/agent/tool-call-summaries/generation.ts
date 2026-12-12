@@ -57,10 +57,10 @@ export class AgentSummaryGenerator implements SummaryGenerator {
 
   constructor(private readonly options: GenerationOptions) {}
 
-  private context(source: ManagedAgent): string {
-    const latestPrompt = this.options.manager
-      .getTimeline(source.id)
-      .findLast((item) => item.type === "user_message");
+  private async context(source: ManagedAgent): Promise<string> {
+    const latestPrompt = (await this.options.manager.getTimeline(source.id)).findLast(
+      (item) => item.type === "user_message",
+    );
     const context = {
       title: source.config.title,
       latestUserRequest: latestPrompt?.type === "user_message" ? latestPrompt.text : "",
@@ -209,7 +209,7 @@ export class AgentSummaryGenerator implements SummaryGenerator {
       await this.close(helper);
       throw new Error("Source conversation disappeared");
     }
-    const context = this.context(source);
+    const context = await this.context(source);
     const changedContext = helper.lastContext !== context;
     const recent = helper.batches === 0 ? this.options.store.recent(source.id) : [];
     const contextData = boundedText(

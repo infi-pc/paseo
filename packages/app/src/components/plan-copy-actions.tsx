@@ -1,7 +1,8 @@
 import { useCallback } from "react";
 import { useMutation } from "@tanstack/react-query";
 import * as Clipboard from "expo-clipboard";
-import { Copy, Link } from "lucide-react-native";
+import Copy from "lucide-react-native/icons/copy";
+import Link from "lucide-react-native/icons/link";
 import { Text } from "react-native";
 import { useTranslation } from "react-i18next";
 import { buildAgentDeepLink, type AgentDeepLinkTarget } from "@getpaseo/protocol/agent-deep-link";

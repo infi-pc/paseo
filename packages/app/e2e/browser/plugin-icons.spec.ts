@@ -6,6 +6,7 @@ import { expect, test, type Page } from "../support/fixtures";
 import { openCommandCenter } from "../support/helpers/command-center";
 import { gotoAppShell } from "../support/helpers/app";
 import { connectNewWorkspaceDaemonClient } from "../support/helpers/new-workspace";
+import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import { pluginRequirements } from "../support/helpers/plugin-fixture";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
@@ -86,7 +87,8 @@ test.describe("plugin icons", () => {
       await client.patchDaemonConfig({ pluginsEnabled: true });
       await client.installDirectoryPlugin(directory);
       await page.setViewportSize({ width: 1280, height: 800 });
-      await gotoAppShell(page, workspace);
+      await gotoAppShell(page);
+      await approveClientPluginsInUi(page, [PLUGIN_ID]);
       const target = { serverId: getServerId(), workspaceId: workspace.workspaceId };
       await waitForWorkspaceInSidebar(page, target);
       await switchWorkspaceViaSidebar({ page, ...target });

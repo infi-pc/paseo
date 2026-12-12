@@ -378,7 +378,6 @@ async function buildAndVerifyMacBundle(input: {
         "--arm64",
         "--publish",
         "never",
-        "-c.mac.hardenedRuntime=false",
         "-c.mac.notarize=false",
       ],
       desktopDir,

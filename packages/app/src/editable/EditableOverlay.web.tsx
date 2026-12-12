@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { getIsElectron, isWeb } from "@/constants/platform";
-import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
+import { useActionHandler } from "@/actions";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useOverlayRegistration } from "@/keyboard";
 import { getOverlayRoot, useGlobalOverlayLayer } from "@/lib/overlay-root";
@@ -793,15 +793,20 @@ export function EditableOverlay() {
     [branches, prompt],
   );
 
-  useKeyboardActionHandler({
-    handlerId: "editable.pick",
-    actions: ["editable.pick"],
-    enabled: canPick,
-    priority: 100,
-    handle: pick.togglePick,
-  });
+  useActionHandler(
+    "paseo/editable.pick",
+    () => {
+      pick.togglePick();
+    },
+    { enabled: canPick },
+  );
 
-  const setScope = useEditableEscape(pick.active, layer, Boolean(pick.selected), pick.handleEscape);
+  const { ref: setScope } = useEditableEscape(
+    pick.active,
+    layer,
+    Boolean(pick.selected),
+    pick.handleEscape,
+  );
   const hover = useHoveredTarget({
     picking: pick.picking,
     altPicking: pick.altPicking,

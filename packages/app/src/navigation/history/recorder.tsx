@@ -17,6 +17,8 @@ import {
   restoreBrowserSidebarContext,
 } from "./browser-sidebar-context";
 import { selectActiveWorkspaceTabId } from "./select-active-tab";
+import { useActionHandler } from "@/actions";
+import { goHistory } from "./replay";
 import { navigationHistoryStore, type NavigationHistoryStore } from "./store";
 
 // Register before React Navigation mounts its popstate listener and can commit a route.
@@ -39,6 +41,12 @@ export function NavigationHistoryRecorder({
 }: {
   store?: NavigationHistoryStore;
 }) {
+  useActionHandler("paseo/history.back", () => {
+    void goHistory(-1);
+  });
+  useActionHandler("paseo/history.forward", () => {
+    void goHistory(1);
+  });
   const pathname = usePathname();
   const params = useLocalSearchParams<{
     serverId?: string | string[];

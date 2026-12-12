@@ -17,7 +17,7 @@ export function OverlayFrame({ children, onClose }: { children: ReactNode; onClo
     },
     [onClose],
   );
-  const scopeRef = useOverlayRegistration({
+  const { ref: scopeRef } = useOverlayRegistration({
     keys: ["Escape"],
     active: true,
     layer,

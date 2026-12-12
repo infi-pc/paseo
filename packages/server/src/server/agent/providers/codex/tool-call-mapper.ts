@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { withToolCallTitle } from "../tool-call-mapper-utils.js";
 
-import type { ToolCallTimelineItem } from "../../agent-sdk-types.js";
+import type { McpToolIdentity, ToolCallTimelineItem } from "../../agent-sdk-types.js";
 import {
   extractCodexShellOutput,
   normalizeToolCallStatus,
@@ -33,6 +33,7 @@ const CodexToolCallEnvelopeParamsSchema = z
 interface CodexNormalizedToolCallEnvelope {
   callId: string;
   name: string;
+  mcp?: McpToolIdentity;
   input?: unknown;
   output?: unknown;
   status?: ToolCallTimelineItem["status"];
@@ -69,6 +70,7 @@ function resolveCodexToolKind(name: string): CodexToolKind {
 interface CodexResolvedToolCall {
   callId: string;
   name: string;
+  mcp?: McpToolIdentity;
   toolKind: CodexToolKind;
   input: unknown;
   output: unknown;
@@ -110,12 +112,14 @@ function toToolCallTimelineItem(envelope: CodexResolvedToolCall): ToolCallTimeli
       : parsedDetail;
 
   if (envelope.status === "failed") {
+    const exitMessage = detail.type === "shell" ? commandExitMessage(detail.exitCode) : null;
     return {
       type: "tool_call",
       callId: envelope.callId,
       name,
+      ...(envelope.mcp ? { mcp: envelope.mcp } : {}),
       status: "failed",
-      error: envelope.error ?? { message: "Tool call failed" },
+      error: envelope.error ?? { message: exitMessage ?? "Tool call failed" },
       detail,
       ...(metadata ? { metadata } : {}),
     };
@@ -125,6 +129,7 @@ function toToolCallTimelineItem(envelope: CodexResolvedToolCall): ToolCallTimeli
     type: "tool_call",
     callId: envelope.callId,
     name,
+    ...(envelope.mcp ? { mcp: envelope.mcp } : {}),
     status: envelope.status,
     error: null,
     detail,
@@ -679,6 +684,7 @@ function toToolCallFromNormalizedEnvelope(
   return toToolCallTimelineItem({
     callId: envelope.callId,
     name: trimmedName,
+    ...(envelope.mcp ? { mcp: envelope.mcp } : {}),
     toolKind: resolveCodexToolKind(trimmedName),
     input: envelope.input ?? null,
     output: envelope.output ?? null,
@@ -1029,6 +1035,7 @@ function mapMcpToolCallItem(
     return null;
   }
   const name = buildMcpToolName(item.server, tool);
+  const server = item.server?.trim();
   const input = item.arguments ?? null;
   const { output } = splitCodexMcpToolResultImages(item.result ?? null);
   const error = item.error ?? null;
@@ -1037,6 +1044,7 @@ function mapMcpToolCallItem(
   return {
     callId: item.id,
     name,
+    ...(server ? { mcp: { server, tool } } : {}),
     input,
     output,
     status,
@@ -1160,6 +1168,13 @@ function mapThreadItemToNormalizedEnvelope(
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
+
+export function commandExitMessage(exitCode: number | null | undefined): string | null {
+  if (typeof exitCode === "number" && exitCode >= 0) {
+    return `Command exited with code ${exitCode}`;
+  }
+  return null;
+}
 
 export function mapCodexToolCallFromThreadItem(
   item: unknown,

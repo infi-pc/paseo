@@ -6,7 +6,7 @@ export function projectBackgroundRows(rows: BackgroundRow[], epoch: string) {
   const prompts = new Map<string, string>();
   for (const row of rows) {
     items = reduceStreamUpdate(items, row.event, new Date(row.timestamp), {
-      timelineCursor: { epoch, seq: row.seq },
+      timelineCursor: { epoch, seq: row.seq, anchorSeq: row.seq },
     });
     if (row.event.type === "timeline" && row.event.item.type === "user_message") {
       const prompt = items.findLast((item) => item.kind === "user_message");

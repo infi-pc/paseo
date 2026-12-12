@@ -6,20 +6,48 @@ import {
 } from "@getpaseo/protocol/compose-deep-link";
 import { generateMessageId } from "@/types/stream";
 import { useEffect } from "react";
+import {
+  isPaseoInternalLinkTarget,
+  type PaseoInternalLinkTarget,
+} from "@getpaseo/protocol/internal-link";
 import { listenToDesktopEvent } from "@/desktop/electron/events";
 import { getDesktopHost } from "@/desktop/host";
 import { useStableEvent } from "@/hooks/use-stable-event";
-import { navigateToAgent } from "@/utils/navigate-to-agent";
+import { openInternalLink } from "@/navigation/open-internal-link";
+
+type DesktopNavigationEventPayload =
+  | DesktopNavigationTarget
+  | { serverId?: unknown; agentId?: unknown };
+
+function normalizeDesktopNavigationPayload(
+  payload: DesktopNavigationEventPayload | null | undefined,
+): PaseoInternalLinkTarget | null {
+  if (!payload) {
+    return null;
+  }
+  if (isPaseoInternalLinkTarget(payload)) {
+    return payload;
+  }
+  const record = payload as { serverId?: unknown; agentId?: unknown };
+  const serverId = typeof record.serverId === "string" ? record.serverId.trim() : "";
+  const agentId = typeof record.agentId === "string" ? record.agentId.trim() : "";
+  if (!serverId || !agentId) {
+    return null;
+  }
+  return { kind: "agent", serverId, agentId };
+}
 
 export function AgentNavigationListener() {
-  const openAgent = useStableEvent((payload: DesktopNavigationTarget | null) => {
-    if (!payload) return;
-    if ("kind" in payload) {
+  const openNavigation = useStableEvent((payload: DesktopNavigationEventPayload | null) => {
+    if (payload && "kind" in payload && payload.kind === "compose") {
       router.navigate(buildComposeRoute(payload, generateMessageId()) as Href);
       return;
     }
-    const { serverId, agentId } = payload;
-    navigateToAgent({ serverId, agentId });
+    const target = normalizeDesktopNavigationPayload(payload);
+    if (!target) {
+      return;
+    }
+    openInternalLink(target);
   });
 
   useEffect(() => {
@@ -36,7 +64,10 @@ export function AgentNavigationListener() {
     const connect = async () => {
       let dispose: (() => void) | null = null;
       try {
-        dispose = await listenToDesktopEvent<DesktopNavigationTarget>("open-agent", openAgent);
+        dispose = await listenToDesktopEvent<DesktopNavigationEventPayload>(
+          "open-agent",
+          openNavigation,
+        );
         if (disposed) {
           dispose();
           return;
@@ -44,7 +75,7 @@ export function AgentNavigationListener() {
         unlisten = dispose;
         const pending = await ready();
         if (!disposed && pending) {
-          openAgent(pending);
+          openNavigation(pending);
         }
       } catch {
         dispose?.();
@@ -66,7 +97,7 @@ export function AgentNavigationListener() {
       }
       unlisten?.();
     };
-  }, [openAgent]);
+  }, [openNavigation]);
 
   return null;
 }

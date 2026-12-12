@@ -92,7 +92,7 @@ function AgentDefaultsPicker({
   );
   const errorText = mutation.error ? String(mutation.error) : error;
   const renderInheritedTrigger = useCallback(
-    () => <Text style={settingsStyles.rowTitle}>{inheritedLabel}</Text>,
+    () => <Text style={settingsStyles.inheritedLabel}>{inheritedLabel}</Text>,
     [inheritedLabel],
   );
 
@@ -108,7 +108,6 @@ function AgentDefaultsPicker({
           disabled={!connected || config === null || isPending}
           serverId={serverId}
           desktopPlacement="top-start"
-          desktopMinWidth={320}
           onOpen={open}
           onRetryProvider={retry}
           renderTrigger={!selection ? renderInheritedTrigger : undefined}

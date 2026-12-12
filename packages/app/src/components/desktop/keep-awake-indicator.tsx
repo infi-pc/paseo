@@ -1,4 +1,4 @@
-import { Coffee } from "lucide-react-native";
+import Coffee from "lucide-react-native/icons/coffee";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";

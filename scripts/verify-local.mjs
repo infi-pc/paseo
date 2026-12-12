@@ -12,7 +12,7 @@ function npmStep(name, args) {
   plan.push({ name, args });
 }
 // FORK(local-verification): one suite/worker at a time, including dependency builds.
-for (const name of ["protocol", "client", "highlight", "relay", "plugin"]) {
+for (const name of ["protocol", "workflows", "client", "highlight", "relay", "plugin"]) {
   npmStep(`build-${name}`, ["run", `build:${name}`]);
 }
 for (const name of ["server", "cli", "expo-two-way-audio", "editable-core", "editable-cli"]) {
@@ -47,6 +47,7 @@ for (const name of [
   "relay",
   "plugin",
   "protocol",
+  "workflows",
   "client",
   "highlight",
   "builtin-plugins",

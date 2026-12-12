@@ -3,7 +3,7 @@ import { useCallback, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, type GestureResponderEvent } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { Archive } from "lucide-react-native";
+import Archive from "lucide-react-native/icons/archive";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { META_ICON_SIZE } from "@/components/sidebar/workspace-meta-row";
 import { shouldShowMergedArchiveAction } from "@/components/sidebar/merged-archive-action";
@@ -20,7 +20,7 @@ export function SidebarMergedArchiveAction({
   onArchive,
   archiveStatus = "idle",
 }: {
-  workspace: SidebarWorkspaceEntry;
+  workspace: Pick<SidebarWorkspaceEntry, "workspaceKey" | "prHint">;
   onArchive?: () => void;
   archiveStatus?: "idle" | "pending" | "success";
 }): ReactElement | null {

@@ -26,12 +26,12 @@ CLI_ENTRYPOINT="${RESOURCES_DIR}/app.asar/node_modules/@getpaseo/editable-cli/di
 if [ -f "${RESOURCES_DIR}/paseo-dev-profile.json" ]; then
   PRODUCT_NAME="Paseo Dev"
 fi
-MACOS_HELPER_EXECUTABLE="${RESOURCES_DIR}/../Frameworks/${PRODUCT_NAME} Helper.app/Contents/MacOS/${PRODUCT_NAME} Helper"
+MACOS_HELPER_EXECUTABLE="${RESOURCES_DIR}/../Frameworks/${PRODUCT_NAME} Helper (Plugin).app/Contents/MacOS/${PRODUCT_NAME} Helper (Plugin)"
 
-# macOS CLI invocations must enter Electron through the agent Helper.
+# macOS CLI invocations must enter Electron through the Plugin Helper.
 if [ -d "${MACOS_DIR}" ]; then
   if [ ! -x "${MACOS_HELPER_EXECUTABLE}" ]; then
-    echo "Bundled ${PRODUCT_NAME} Helper executable not found at ${MACOS_HELPER_EXECUTABLE}" >&2
+    echo "Bundled ${PRODUCT_NAME} Helper (Plugin) executable not found at ${MACOS_HELPER_EXECUTABLE}" >&2
     exit 1
   fi
   APP_EXECUTABLE="${MACOS_HELPER_EXECUTABLE}"

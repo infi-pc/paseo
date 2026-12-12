@@ -1,4 +1,16 @@
-import React, { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
+import { useSidebarNavigation } from "./navigation/use-navigation";
+import { SidebarSessionsContext } from "./navigation/session-rows";
+import { useTranslation } from "react-i18next";
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import {
   useSidebarWorkspacesList,
   type SidebarProjectEntry,
@@ -8,21 +20,109 @@ import {
 import { useSidebarWorkspaceEntries } from "@/hooks/use-sidebar-workspace-entries";
 import { usePinnedSidebarKeys, type PinnedSidebarGroups } from "@/hooks/use-sidebar-pins";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
-import { hasActiveSidebarLabelFilter, useSidebarViewStore } from "@/stores/sidebar-view-store";
+import {
+  hasActiveSidebarLabelFilter,
+  useSidebarViewStore,
+  type SidebarGroupMode,
+} from "@/stores/sidebar-view-store";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
-import type { SidebarShortcutModel } from "@/utils/sidebar-shortcuts";
-import { buildSidebarProjection } from "./sidebar-projection";
+import { buildSidebarShortcutSections, type SidebarShortcutModel } from "@/utils/sidebar-shortcuts";
+import {
+  buildSidebarShortcutModel,
+  buildSidebarStructuralProjection,
+  buildSidebarWorkspaceGroups,
+} from "./sidebar-projection";
 import type { SidebarProjectIconTarget } from "@/utils/sidebar-project-row-model";
-import { filterWorkspacesByLabels } from "./sidebar-labels";
-import { useSidebarNavigation } from "./navigation/use-navigation";
+import { filterWorkspacesByLabels, type SidebarWorkspaceGroup } from "./sidebar-labels";
+import { filterWorkspacesByProjects, resolveActiveProjectFilters } from "./sidebar-project-filter";
 import {
   hasAuthoritativeWorkspaceLabelCatalog,
   useWorkspaceLabelProjection,
 } from "@/workspace-labels";
 
-interface SidebarModel extends SidebarWorkspacesListResult {
-  navigation: ReturnType<typeof useSidebarNavigation>;
-  workspaceEntriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>;
+const EMPTY_WORKSPACE_ENTRIES: ReadonlyMap<string, SidebarWorkspaceEntry> = new Map();
+const useIsomorphicLayoutEffect = typeof document !== "undefined" ? useLayoutEffect : useEffect;
+
+export interface SidebarEntriesStore {
+  getSnapshot: () => ReadonlyMap<string, SidebarWorkspaceEntry>;
+  getEntry: (workspaceKey: string) => SidebarWorkspaceEntry | undefined;
+  subscribeKeys: (keys: readonly string[], listener: () => void) => () => void;
+  subscribeAll: (listener: () => void) => () => void;
+}
+
+class SidebarEntriesStoreController implements SidebarEntriesStore {
+  private snapshot: ReadonlyMap<string, SidebarWorkspaceEntry>;
+  private readonly allListeners = new Set<() => void>();
+  private readonly keyListeners = new Map<string, Set<() => void>>();
+
+  constructor(initialSnapshot: ReadonlyMap<string, SidebarWorkspaceEntry>) {
+    this.snapshot = initialSnapshot;
+  }
+
+  getSnapshot = () => this.snapshot;
+
+  getEntry = (workspaceKey: string) => this.snapshot.get(workspaceKey);
+
+  subscribeAll = (listener: () => void) => {
+    this.allListeners.add(listener);
+    return () => {
+      this.allListeners.delete(listener);
+    };
+  };
+
+  subscribeKeys = (keys: readonly string[], listener: () => void) => {
+    for (const key of keys) {
+      let listeners = this.keyListeners.get(key);
+      if (!listeners) {
+        listeners = new Set();
+        this.keyListeners.set(key, listeners);
+      }
+      listeners.add(listener);
+    }
+    return () => {
+      for (const key of keys) {
+        const listeners = this.keyListeners.get(key);
+        if (!listeners) continue;
+        listeners.delete(listener);
+        if (listeners.size === 0) {
+          this.keyListeners.delete(key);
+        }
+      }
+    };
+  };
+
+  publish(nextSnapshot: ReadonlyMap<string, SidebarWorkspaceEntry>): void {
+    const prevSnapshot = this.snapshot;
+    if (prevSnapshot === nextSnapshot) return;
+    this.snapshot = nextSnapshot;
+
+    for (const listener of this.allListeners) {
+      listener();
+    }
+
+    if (this.keyListeners.size === 0) return;
+    const notified = new Set<() => void>();
+    for (const [key, listeners] of this.keyListeners) {
+      if (prevSnapshot.get(key) === nextSnapshot.get(key)) continue;
+      for (const listener of listeners) {
+        if (!notified.has(listener)) {
+          notified.add(listener);
+          listener();
+        }
+      }
+    }
+  }
+}
+
+function areStringSetsEqual(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  if (left.size !== right.size) return false;
+  for (const key of left) {
+    if (!right.has(key)) return false;
+  }
+  return true;
+}
+
+export interface SidebarDisplayModel {
   /**
    * Every project the sidebar could show, before any filter narrows it.
    *
@@ -30,7 +130,19 @@ interface SidebarModel extends SidebarWorkspacesListResult {
    * narrowing the filter deletes the rows that would undo it.
    */
   allProjects: SidebarProjectEntry[];
+  /** The project filter as it is actually being applied — see `resolveActiveProjectFilters`. */
+  resolvedProjectFilters: readonly string[];
+  workspaceSortSupported: boolean;
+}
+
+export interface SidebarListModel extends SidebarWorkspacesListResult {
+  entriesStore: SidebarEntriesStore;
+  workspaceEntriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>;
+  allProjects: SidebarProjectEntry[];
+  resolvedProjectFilters: readonly string[];
   hasProjectsBeforeFilter: boolean;
+  groupMode: SidebarGroupMode;
+  workspaceGroups: SidebarWorkspaceGroup[];
   projectIconTargets: SidebarProjectIconTarget[];
   pinnedGroups: PinnedSidebarGroups;
   collapsedProjectKeys: ReadonlySet<string>;
@@ -38,7 +150,13 @@ interface SidebarModel extends SidebarWorkspacesListResult {
   shortcutModel: SidebarShortcutModel;
 }
 
+interface SidebarModel {
+  shortcutModel: SidebarShortcutModel;
+}
+
 const SidebarModelContext = createContext<SidebarModel | null>(null);
+const SidebarDisplayModelContext = createContext<SidebarDisplayModel | null>(null);
+const SidebarListModelContext = createContext<SidebarListModel | null>(null);
 
 export function SidebarModelProvider({
   active,
@@ -49,18 +167,26 @@ export function SidebarModelProvider({
   keyboardNavigationActive?: boolean;
   children: ReactNode;
 }) {
+  const { t } = useTranslation();
   const modelActive = active !== false || keyboardNavigationActive;
   const list = useSidebarWorkspacesList({ enabled: modelActive });
   const showBackground = useSidebarViewStore((state) => state.showBackground);
-
+  const groupMode = useSidebarViewStore((state) => state.groupMode);
+  const workspaceSort = useSidebarViewStore((state) => state.workspaceSort);
   const labelFilter = useSidebarViewStore((state) => state.labelFilter);
-
+  const projectFilters = useSidebarViewStore((state) => state.projectFilters);
   const reconcileLabelFilter = useSidebarViewStore((state) => state.reconcileLabelFilter);
   const { hosts: labelHosts } = useWorkspaceLabelProjection();
   const collapsedProjectKeys = useSidebarCollapsedSectionsStore(
     (state) => state.collapsedProjectKeys,
   );
+  const collapsedWorkspaceGroupKeys = useSidebarCollapsedSectionsStore(
+    (state) => state.collapsedWorkspaceGroupKeys,
+  );
   const pinnedCollapsed = useSidebarCollapsedSectionsStore((state) => state.collapsedPinned);
+  const workspacesCollapsed = useSidebarCollapsedSectionsStore(
+    (state) => state.collapsedWorkspaces,
+  );
   const pinnedWorkspaceOrder = useSidebarOrderStore((state) => state.pinnedWorkspaceOrder);
   const toggleProjectCollapsed = useSidebarCollapsedSectionsStore(
     (state) => state.toggleProjectCollapsed,
@@ -75,22 +201,56 @@ export function SidebarModelProvider({
     reconcileLabelFilter(availableLabelNames);
   }, [availableLabelNames, hasAuthoritativeLabelCatalog, reconcileLabelFilter]);
   const hasActiveLabelFilter = hasActiveSidebarLabelFilter(labelFilter);
-  const workspaceEntriesByKey = useSidebarWorkspaceEntries(list.workspacePlacements, modelActive);
-  const filteredWorkspaceEntriesByKey = useMemo(() => {
-    const filtered = filterWorkspacesByLabels({
-      workspaces: [...workspaceEntriesByKey.values()].filter(
-        (workspace) => showBackground || !workspace.background,
+  const resolvedProjectFilters = useMemo(
+    () =>
+      resolveActiveProjectFilters(
+        groupMode === "project" ? [] : projectFilters,
+        new Set(list.projects.map((project) => project.viewKey)),
       ),
+    [groupMode, projectFilters, list.projects],
+  );
+  const hasActiveProjectFilter = resolvedProjectFilters.length > 0;
+  // The project filter is deliberately absent from this gate. It reads `projectViewKey`, which
+  // lives on the project and the placement, so it can narrow the project list without hydrating
+  // anything; the label filter reads `labels`, which only exists on an entry. Hydration opens a
+  // live session-store subscription over every workspace on every visible host, so widening this
+  // for a filter that does not need it costs a retained-but-inactive sidebar real work.
+  // Hardware keyboard navigation needs the same filtered targets while the sidebar is hidden.
+  const needsWorkspaceEntries = groupMode !== "project" || hasActiveLabelFilter;
+  const workspaceEntriesByKey = useSidebarWorkspaceEntries(
+    list.workspacePlacements,
+    modelActive || needsWorkspaceEntries,
+  );
+  const filteredWorkspaceEntriesByKey = useMemo(() => {
+    const byProject = filterWorkspacesByProjects({
+      workspaces: [...workspaceEntriesByKey.values()],
+      projectFilters: resolvedProjectFilters,
+    });
+    const filtered = filterWorkspacesByLabels({
+      workspaces: byProject.filter((workspace) => showBackground || !workspace.background),
       ...labelFilter,
     });
     return new Map(filtered.map((workspace) => [workspace.workspaceKey, workspace]));
-  }, [showBackground, labelFilter, workspaceEntriesByKey]);
-  const visibleWorkspaceKeys = useMemo(
-    () => new Set(filteredWorkspaceEntriesByKey.keys()),
-    [filteredWorkspaceEntriesByKey],
-  );
-  const filteredProjects = useMemo(() => {
+  }, [showBackground, labelFilter, resolvedProjectFilters, workspaceEntriesByKey]);
+  const visibleWorkspaceKeysRef = useRef<Set<string>>(new Set());
+  const visibleWorkspaceKeys = useMemo(() => {
+    const next = new Set(filteredWorkspaceEntriesByKey.keys());
+    if (areStringSetsEqual(visibleWorkspaceKeysRef.current, next)) {
+      return visibleWorkspaceKeysRef.current;
+    }
+    visibleWorkspaceKeysRef.current = next;
+    return next;
+  }, [filteredWorkspaceEntriesByKey]);
+  // The two filters prune differently on purpose. The project filter is a membership test on the
+  // project itself, so a project you filtered TO survives even with no workspaces — it still owns
+  // a header row you can create your first workspace under. The label filter can only ask about
+  // workspaces, so a project it empties has nothing left to show.
+  const availableProjects = useMemo(() => {
     let projects = list.projects;
+    if (hasActiveProjectFilter) {
+      const included = new Set(resolvedProjectFilters);
+      projects = projects.filter((project) => included.has(project.viewKey));
+    }
     if (hasActiveLabelFilter || !showBackground) {
       projects = projects.flatMap((project) => {
         const workspaces = project.workspaces.filter((workspace) =>
@@ -102,76 +262,185 @@ export function SidebarModelProvider({
       });
     }
     return projects;
-  }, [showBackground, hasActiveLabelFilter, list.projects, visibleWorkspaceKeys]);
+  }, [
+    showBackground,
+    hasActiveLabelFilter,
+    hasActiveProjectFilter,
+    resolvedProjectFilters,
+    list.projects,
+    visibleWorkspaceKeys,
+  ]);
   const navigation = useSidebarNavigation(list.projects, filteredWorkspaceEntriesByKey);
-  const navigationEntries = useMemo(
-    () => new Map(navigation.rows.map((row) => [row.workspaceKey, row])),
-    [navigation.rows],
-  );
-  const navigationProjects = useMemo(
+  const filteredProjects = useMemo(() => {
+    const selected = navigation.selectedProject;
+    if (!selected || groupMode !== "project") return availableProjects;
+    return availableProjects
+      .filter((project) => project.viewKey === selected.viewKey)
+      .map((project) => Object.assign({}, project, { workspaces: navigation.rows }));
+  }, [availableProjects, groupMode, navigation.selectedProject, navigation.rows]);
+  const pinnedKeys = usePinnedSidebarKeys(filteredProjects, { enabled: modelActive });
+  const structuralProjection = useMemo(
     () =>
-      filteredProjects
-        .filter(
-          (project) =>
-            !navigation.selectedProject || project.viewKey === navigation.selectedProject.viewKey,
-        )
-        .map((project) =>
-          Object.assign({}, project, {
-            workspaces: navigation.rows.filter((row) => row.projectViewKey === project.viewKey),
-          }),
-        ),
-    [filteredProjects, navigation.selectedProject, navigation.rows],
+      buildSidebarStructuralProjection({
+        projects: filteredProjects,
+        pinnedKeys,
+        pinnedWorkspaceOrder,
+      }),
+    [filteredProjects, pinnedKeys, pinnedWorkspaceOrder],
   );
-  const pinnedKeys = usePinnedSidebarKeys(navigationProjects);
-  const projectionInput = useMemo(
-    () => ({
-      projects: navigationProjects,
-      flatWorkspaces: !navigation.selectedProject ? navigation.rows : undefined,
-      pinnedKeys,
-      pinnedWorkspaceOrder,
-      pinnedCollapsed,
-      collapsedProjectKeys,
-    }),
+  // Project mode renders rows from structural placements and reads entries per block/row, so
+  // status updates must not rebuild workspaceGroups or shortcutModel in project mode.
+  const dynamicEntriesByKey =
+    groupMode === "project" ? EMPTY_WORKSPACE_ENTRIES : filteredWorkspaceEntriesByKey;
+  const workspaceGroups = useMemo(
+    () =>
+      buildSidebarWorkspaceGroups({
+        groupMode,
+        pinnedKeys,
+        workspaceEntriesByKey: dynamicEntriesByKey,
+        projectNamesByViewKey: list.projectNamesByViewKey,
+        workspaceSort,
+        workspaceSortSupported: list.workspaceSortSupported,
+        t,
+      }),
     [
-      collapsedProjectKeys,
-      navigationProjects,
-      navigation,
-      pinnedCollapsed,
+      dynamicEntriesByKey,
+      groupMode,
+      list.projectNamesByViewKey,
+      list.workspaceSortSupported,
       pinnedKeys,
-      pinnedWorkspaceOrder,
+      t,
+      workspaceSort,
     ],
   );
-  const projection = useMemo(() => buildSidebarProjection(projectionInput), [projectionInput]);
-  const value = useMemo(
+  const computedShortcuts = useMemo(
+    () =>
+      groupMode === "project" && !navigation.selectedProject
+        ? buildSidebarShortcutSections({ sections: navigation.sections })
+        : buildSidebarShortcutModel({
+            groupMode,
+            pinnedGroups: structuralProjection.pinnedGroups,
+            workspaceGroups,
+            pinnedCollapsed,
+            workspacesCollapsed,
+            collapsedProjectKeys,
+            collapsedWorkspaceGroupKeys,
+          }),
+    [
+      navigation,
+      collapsedProjectKeys,
+      collapsedWorkspaceGroupKeys,
+      groupMode,
+      pinnedCollapsed,
+      structuralProjection.pinnedGroups,
+      workspaceGroups,
+      workspacesCollapsed,
+    ],
+  );
+  // Activity can change row content without moving the shortcut targets.
+  const previousShortcuts = useRef(computedShortcuts);
+  const oldTargets = previousShortcuts.current.shortcutTargets;
+  if (
+    oldTargets.length !== computedShortcuts.shortcutTargets.length ||
+    oldTargets.some((row, index) => {
+      const next = computedShortcuts.shortcutTargets[index];
+      return next?.workspaceId !== row.workspaceId || next.serverId !== row.serverId;
+    })
+  )
+    previousShortcuts.current = computedShortcuts;
+  const shortcutModel = previousShortcuts.current;
+  const entriesStoreRef = useRef<SidebarEntriesStoreController | null>(null);
+  if (!entriesStoreRef.current) {
+    entriesStoreRef.current = new SidebarEntriesStoreController(filteredWorkspaceEntriesByKey);
+  }
+  const entriesStore = entriesStoreRef.current;
+  useIsomorphicLayoutEffect(() => {
+    entriesStore.publish(filteredWorkspaceEntriesByKey);
+  }, [entriesStore, filteredWorkspaceEntriesByKey]);
+
+  const displayValue = useMemo<SidebarDisplayModel>(
+    () => ({
+      allProjects: list.projects,
+      resolvedProjectFilters,
+      workspaceSortSupported: list.workspaceSortSupported,
+    }),
+    [list.projects, list.workspaceSortSupported, resolvedProjectFilters],
+  );
+  const listValue = useMemo<SidebarListModel>(
     () => ({
       ...list,
-      navigation,
-      projects: navigationProjects,
+      entriesStore,
+      workspaceEntriesByKey: dynamicEntriesByKey,
+      projects: filteredProjects,
       allProjects: list.projects,
+      resolvedProjectFilters,
       hasProjectsBeforeFilter: list.projects.length > 0,
-      workspaceEntriesByKey: navigationEntries,
-      projectIconTargets: projection.projectIconTargets,
-      pinnedGroups: projection.pinnedGroups,
+      groupMode,
+      workspaceGroups,
+      projectIconTargets: structuralProjection.projectIconTargets,
+      pinnedGroups: structuralProjection.pinnedGroups,
       collapsedProjectKeys,
       toggleProjectCollapsed,
-      shortcutModel: projection.shortcutModel,
+      shortcutModel,
     }),
     [
       collapsedProjectKeys,
+      dynamicEntriesByKey,
+      entriesStore,
+      filteredProjects,
+      groupMode,
       list,
-      navigationProjects,
-      navigation,
-      navigationEntries,
-      projection,
+      resolvedProjectFilters,
+      shortcutModel,
+      structuralProjection,
       toggleProjectCollapsed,
+      workspaceGroups,
     ],
   );
+  const value = useMemo<SidebarModel>(
+    () => ({
+      shortcutModel,
+    }),
+    [shortcutModel],
+  );
 
-  return <SidebarModelContext.Provider value={value}>{children}</SidebarModelContext.Provider>;
+  return (
+    <SidebarSessionsContext.Provider value={navigation}>
+      <SidebarModelContext.Provider value={value}>
+        <SidebarDisplayModelContext.Provider value={displayValue}>
+          <SidebarListModelContext.Provider value={listValue}>
+            {children}
+          </SidebarListModelContext.Provider>
+        </SidebarDisplayModelContext.Provider>
+      </SidebarModelContext.Provider>
+    </SidebarSessionsContext.Provider>
+  );
 }
 
 export function useSidebarModel(): SidebarModel {
   const model = useContext(SidebarModelContext);
   if (!model) throw new Error("SidebarModelProvider is required");
   return model;
+}
+
+export function useSidebarDisplayModel(): SidebarDisplayModel {
+  const model = useContext(SidebarDisplayModelContext);
+  if (!model) throw new Error("SidebarModelProvider is required");
+  return model;
+}
+
+export function useSidebarListModel(): SidebarListModel {
+  const model = useContext(SidebarListModelContext);
+  if (!model) throw new Error("SidebarModelProvider is required");
+  return model;
+}
+
+export function useSidebarEntriesMap(
+  entriesStore: SidebarEntriesStore,
+): ReadonlyMap<string, SidebarWorkspaceEntry> {
+  return useSyncExternalStore(
+    entriesStore.subscribeAll,
+    entriesStore.getSnapshot,
+    entriesStore.getSnapshot,
+  );
 }

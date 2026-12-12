@@ -40,10 +40,15 @@ remain stored after regeneration; they never move onto the replacement story. Ch
 slicing a file must never renumber comment targets or replace source code with model output.
 
 Keep panel implementations independent of either shell. `WorkspacePanelHost` owns mounting and
-retention. The shared Explorer owns its tab rail; its shared frame owns visibility, activity and
-close-gesture lifetime. Platform adapters own resizing and inset geometry.
+retention. The shared Explorer owns its tab rail; `ExplorerFrame` reads `trailing.placement`,
+`trailing.width`, `trailing.minWidth`, and `trailing.containerWidth` directly from `ShellLayout`
+(`useTrailingRegionLayout`) and owns visibility, activity, and close-gesture lifetime. Platform
+adapters own drag handles and inset padding, with `ResizableDockFrame` restricting Reanimated
+widths to active handle drags.
 The host keeps three recently used tabs plus modified tabs; unmodified tabs beyond that budget
 can remount. Native retained content stays live, while web chat uses its existing deferred Freeze.
+Background workspaces retained in the workspace deck sit inside `ShellLayoutFreezeBoundary`, so
+shell resizes do not rerender offscreen workspaces until they regain focus.
 
 ## Sheets
 
@@ -54,6 +59,10 @@ sheet and tab, so callers open targets the same way on every layout. Each such s
 ordinary `WorkspaceTab` (`SheetTab` in the store) and is an `IsolatedBottomSheetModal` like every
 other sheet in the app, so it sits on the one app-wide stack: a sheet opened from any sheet lands on
 top of it, and closing the top sheet (drag, Close, backdrop, or Android Back) uncovers the one below.
+
+Because that stack is app-wide and hidden workspace screens stay mounted, a sheet is not presented
+until its workspace has been on screen. A target opened in a workspace before the user gets there
+waits in the store and appears on arrival.
 
 A subagent chosen from the subagents list is the exception. It opens as a page of the list's own
 sheet and replaces the list in place: Back returns to the list, Close ends both, and Open parent
@@ -133,9 +142,11 @@ workspace tabs, launcher, and panel host. Below 600 points the shell is the swip
 overlay; at 600 points and above it reserves width beside the workspace. Native docking keeps its
 touch resize handle. Full workspace splits remain a separate web-only capability.
 
-The dock reserves at least 240 points and the workspace 360. App navigation yields when it cannot
-share the remaining width with both. This keeps a portrait tablet from rendering three unusably
-narrow columns; widening restores navigation without changing its saved open state.
+The dock reserves at least 240 points (or the active panel's `minWidth`, derived once in
+`useActiveWorkspaceExplorerIntent` for `ShellLayoutProvider`) and the workspace 360. App navigation
+yields in the same synchronous `solveShellLayout` pass when it cannot share the remaining width
+with both. This keeps a portrait tablet from rendering three unusably narrow columns or jumping
+narrow-then-wide on open; widening restores navigation without changing its saved open state.
 
 Compact panel gestures own overlay visibility; the workspace layout owns its tab selection and
 contents on every platform. Explicit pane destinations bypass compact sheet placement, so choosing

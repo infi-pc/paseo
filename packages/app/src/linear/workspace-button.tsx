@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { Text } from "react-native";
-import { CircleDashed } from "lucide-react-native";
+import CircleDashed from "lucide-react-native/icons/circle-dashed";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { LinearIssue } from "@getpaseo/protocol/linear";

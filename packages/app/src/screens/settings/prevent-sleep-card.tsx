@@ -1,8 +1,9 @@
 import { useCallback } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
+import { SettingsRow } from "@/components/settings";
 import { Switch } from "@/components/ui/switch";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import {
@@ -47,20 +48,15 @@ export function PreventSleepCard({ serverId }: { serverId: string }) {
 
   return (
     <View style={settingsStyles.card} testID="host-page-prevent-sleep-card">
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>{t("settings.host.preventSleep.title")}</Text>
-          <Text style={settingsStyles.rowHint}>
-            {isSupportedHost
-              ? t("settings.host.preventSleep.hint")
-              : t("settings.host.preventSleep.unsupported")}
-          </Text>
-          {errorText ? (
-            <Text style={settingsStyles.rowError} testID="host-page-prevent-sleep-error">
-              {errorText}
-            </Text>
-          ) : null}
-        </View>
+      <SettingsRow
+        label={t("settings.host.preventSleep.title")}
+        hint={
+          isSupportedHost
+            ? t("settings.host.preventSleep.hint")
+            : t("settings.host.preventSleep.unsupported")
+        }
+        error={errorText ?? undefined}
+      >
         <Switch
           value={config.preventSleepWhileAgentsRun !== false}
           onValueChange={handleValueChange}
@@ -68,7 +64,7 @@ export function PreventSleepCard({ serverId }: { serverId: string }) {
           accessibilityLabel={t("settings.host.preventSleep.title")}
           testID="host-page-prevent-sleep-switch"
         />
-      </View>
+      </SettingsRow>
     </View>
   );
 }

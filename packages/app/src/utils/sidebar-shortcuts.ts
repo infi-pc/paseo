@@ -2,6 +2,7 @@ import type {
   SidebarProjectEntry,
   SidebarWorkspacePlacement,
 } from "@/hooks/use-sidebar-workspaces-list";
+import type { StatusGroup } from "@/hooks/sidebar-status-view-model";
 
 export interface SidebarShortcutWorkspaceTarget {
   serverId: string;
@@ -41,6 +42,20 @@ export function buildSidebarShortcutModel(input: {
   });
 }
 
+export function buildStatusSidebarShortcutModel(input: {
+  groups: readonly StatusGroup[];
+  collapsedStatusGroupKeys?: ReadonlySet<string>;
+  shortcutLimit?: number;
+}): SidebarShortcutModel {
+  return buildSidebarShortcutSections({
+    sections: input.groups.map((group) => ({
+      workspaces: group.rows,
+      collapsed: input.collapsedStatusGroupKeys?.has(group.bucket),
+    })),
+    shortcutLimit: input.shortcutLimit,
+  });
+}
+
 export function buildSidebarShortcutSections(input: {
   sections: readonly SidebarShortcutSection[];
   shortcutLimit?: number;
@@ -49,15 +64,12 @@ export function buildSidebarShortcutSections(input: {
   const shortcutTargets: SidebarShortcutWorkspaceTarget[] = [];
   const shortcutIndexByWorkspaceKey = new Map<string, number>();
 
-  const seen = new Set<string>();
   for (const section of input.sections) {
     if (section.collapsed) {
       continue;
     }
 
     for (const workspace of section.workspaces) {
-      if (seen.has(workspace.workspaceKey)) continue;
-      seen.add(workspace.workspaceKey);
       shortcutTargets.push(createShortcutTarget(workspace));
       if (shortcutTargets.length <= maxShortcuts) {
         shortcutIndexByWorkspaceKey.set(workspace.workspaceKey, shortcutTargets.length);

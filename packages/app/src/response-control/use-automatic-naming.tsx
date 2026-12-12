@@ -39,7 +39,7 @@ export function useAutomaticNaming(client: DaemonClient | null, serverId: string
       testID="automatic-naming-status"
     >
       <View style={settingsStyles.card}>
-        <Text style={mutation.isError ? settingsStyles.rowError : settingsStyles.rowHint}>
+        <Text style={mutation.isError ? settingsStyles.rowError : settingsStyles.noticeHint}>
           {mutation.error?.message ?? t("responseControl.updating")}
         </Text>
         {mutation.isError ? (

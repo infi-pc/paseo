@@ -1,6 +1,10 @@
 import { useCallback, useMemo } from "react";
 import { Text, View, type GestureResponderEvent } from "react-native";
-import { Check, X, Clock, CircleSlash, Minus } from "lucide-react-native";
+import Check from "lucide-react-native/icons/check";
+import X from "lucide-react-native/icons/x";
+import Clock from "lucide-react-native/icons/clock";
+import CircleSlash from "lucide-react-native/icons/circle-slash";
+import Minus from "lucide-react-native/icons/minus";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { ForgeSearchItem } from "@getpaseo/protocol/messages";

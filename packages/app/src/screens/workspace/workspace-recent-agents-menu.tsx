@@ -16,7 +16,7 @@ import type { AggregatedAgent } from "@/hooks/use-aggregated-agents";
 import { useAgentHistory } from "@/hooks/use-agent-history";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import type { Theme } from "@/styles/theme";
-import { buildSessionsRoute } from "@/utils/host-routes";
+
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { formatTimeAgo } from "@/utils/time";
 import {
@@ -154,7 +154,7 @@ export function WorkspaceRecentAgentsMenuContent({
   );
 
   const handleShowAll = useCallback(() => {
-    router.push(buildSessionsRoute() as Href);
+    router.push("/sessions" as Href);
   }, []);
 
   return (

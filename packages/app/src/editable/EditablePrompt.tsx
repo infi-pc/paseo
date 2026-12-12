@@ -2,7 +2,7 @@ import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { EditingTextInput } from "@/components/ui/text-input";
+import { FormTextInput } from "@/components/ui/form-field";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import type { useEditablePrompt } from "./use-editable-prompt";
 
@@ -52,7 +52,7 @@ function PromptTargetSection({
       <Button size="sm" variant="ghost" onPress={showHostPicker} numberOfLines={1}>
         {prompt.host?.label}
       </Button>
-      <EditingTextInput
+      <FormTextInput
         accessibilityLabel={t("editable.repoPath")}
         placeholder={prompt.defaultCwd}
         style={styles.path}
@@ -103,7 +103,7 @@ export function EditablePrompt({
   const showHostPicker = useStableEvent(() => prompt.setChoosingHost(true));
   return (
     <View style={styles.body}>
-      <EditingTextInput
+      <FormTextInput
         accessibilityLabel={t("editable.placeholder")}
         placeholder={t("editable.placeholder")}
         style={styles.input}

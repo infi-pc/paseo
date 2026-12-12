@@ -2,7 +2,10 @@ import { SIDEBAR_NAVIGATION_RAIL_WIDTH } from "@/constants/layout";
 import { useMemo, useCallback, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { View, Text, type LayoutChangeEvent } from "react-native";
-import { ChevronDown, FolderPlus, Inbox, MoreHorizontal } from "lucide-react-native";
+import ChevronDown from "lucide-react-native/icons/chevron-down";
+import FolderPlus from "lucide-react-native/icons/folder-plus";
+import Inbox from "lucide-react-native/icons/inbox";
+import MoreHorizontal from "lucide-react-native/icons/ellipsis";
 import { StyleSheet } from "react-native-unistyles";
 import { MenuRoot, MenuTrigger, MenuSurface, MenuItem } from "@/components/ui/menu";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
@@ -21,9 +24,11 @@ import {
 import { useProjectIcons } from "@/projects/icons";
 import { resolveSidebarProjectIconTargets } from "@/utils/sidebar-project-row-model";
 import type { SidebarProjectEntry } from "@/hooks/use-sidebar-workspaces-list";
-import { useSidebarModel } from "../sidebar-model";
-import { SidebarNavRows } from "../sidebar-nav-rows";
-import { useSidebarNavigationStore } from "./store";
+import { useContext } from "react";
+import { SidebarSessionsContext } from "./session-rows";
+import { useSidebarListModel } from "../sidebar-model";
+
+import { selectSidebarProject } from "./store";
 
 const inboxMark = <DensityIcon icon={Inbox} size="md" color="foregroundMuted" />;
 
@@ -35,9 +40,9 @@ export function SidebarProjectRail({
   footer: ReactNode;
 }) {
   const { t } = useTranslation();
-  const { allProjects, navigation } = useSidebarModel();
-  const selectProject = useSidebarNavigationStore((state) => state.selectProject);
-  const selectInbox = useCallback(() => selectProject(null), [selectProject]);
+  const { allProjects } = useSidebarListModel();
+  const navigation = useContext(SidebarSessionsContext);
+  const selectInbox = useCallback(() => selectSidebarProject(null), []);
   const targets = useMemo(() => resolveSidebarProjectIconTargets(allProjects), [allProjects]);
   const icons = useProjectIcons({ projects: targets });
   const [projectsHeight, setProjectsHeight] = useState(0);
@@ -76,7 +81,6 @@ export function SidebarProjectRail({
   );
   return (
     <View style={styles.rail} testID="sidebar-project-rail">
-      <SidebarNavRows iconOnly itemsKind="builtin" style={styles.actions} />
       <View style={styles.separator} />
       <ToolbarButton
         label={t("sidebar.navigation.inbox")}
@@ -129,9 +133,9 @@ export function SidebarProjectRail({
 
 export function SidebarProjectSelector() {
   const { t } = useTranslation();
-  const { allProjects, navigation } = useSidebarModel();
-  const selectProject = useSidebarNavigationStore((state) => state.selectProject);
-  const selectInbox = useCallback(() => selectProject(null), [selectProject]);
+  const { allProjects } = useSidebarListModel();
+  const navigation = useContext(SidebarSessionsContext);
+  const selectInbox = useCallback(() => selectSidebarProject(null), []);
   const targets = useMemo(() => resolveSidebarProjectIconTargets(allProjects), [allProjects]);
   const icons = useProjectIcons({ projects: targets });
   const selected = navigation.selectedProject;
@@ -198,11 +202,7 @@ function ProjectNavigationItem({
   onLongPress?: () => void;
   dragHandleProps?: DraggableListDragHandleProps;
 }) {
-  const selectProject = useSidebarNavigationStore((state) => state.selectProject);
-  const select = useCallback(
-    () => selectProject(project.viewKey),
-    [selectProject, project.viewKey],
-  );
+  const select = useCallback(() => selectSidebarProject(project.viewKey), [project.viewKey]);
   const mark = useMemo(() => <ProjectMark project={project} icon={icon} />, [project, icon]);
   if (presentation === "menu") {
     return (

@@ -148,15 +148,23 @@ test("snoozed workspaces stay visible in project and pinned groups", () => {
   };
   for (const policy of [workspacePolicy, pinnedPolicy]) {
     expect(
-      selectSidebarGroupVisibility({ items: [hidden], expanded: false, policy, selection: null }),
+      selectSidebarGroupVisibility({
+        items: [hidden],
+        collapsed: false,
+        expanded: false,
+        policy,
+        selection: null,
+      }),
     ).toEqual({
       leadingItem: null,
       visibleItems: [hidden],
       canToggle: false,
+      hiddenCount: 0,
     });
     expect(
       selectSidebarGroupVisibility({
         items: [hidden, awake],
+        collapsed: false,
         expanded: false,
         policy,
         selection: null,
@@ -165,17 +173,25 @@ test("snoozed workspaces stay visible in project and pinned groups", () => {
     expect(
       selectSidebarGroupVisibility({
         items: [hidden, awake],
+        collapsed: false,
         expanded: true,
         policy,
         selection: null,
       }).visibleItems,
     ).toEqual([awake, hidden]);
     expect(
-      selectSidebarGroupVisibility({ items: [hidden], expanded: false, policy, selection: null }),
+      selectSidebarGroupVisibility({
+        items: [hidden],
+        collapsed: false,
+        expanded: false,
+        policy,
+        selection: null,
+      }),
     ).toEqual({
       leadingItem: null,
       visibleItems: [hidden],
       canToggle: false,
+      hiddenCount: 0,
     });
   }
 });

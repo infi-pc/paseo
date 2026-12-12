@@ -3,7 +3,7 @@ import { View } from "react-native";
 import { useWorkspaceTabDrag } from "@/components/workspace-tab-drag-context";
 import { StyleSheet } from "react-native-unistyles";
 import { RetainedPanel } from "@/components/retained-panel";
-import { TitlebarDragRegion } from "@/components/desktop/titlebar-drag-region";
+import { TitlebarDragSurface } from "@/components/desktop/titlebar-drag-surface";
 import { WorkspacePanelHost } from "@/screens/workspace/workspace-panel-host";
 import { deriveWorkspacePaneState } from "@/screens/workspace/workspace-pane-state";
 import {
@@ -15,6 +15,10 @@ import type { WorkspacePaneContentModel } from "@/screens/workspace/workspace-pa
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import type { SplitPane } from "@/stores/workspace-layout-store";
 import type { WorkspaceTab } from "@/workspace-tabs/model";
+import { controlSizingForLayout, ICON_BUTTON_SIZES } from "@/components/ui/control-geometry";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { useTrailingRegionLayout } from "@/shell-layout/provider";
+import { SPACING } from "@/styles/theme";
 import { WindowChromeRegion, WindowChromeSafeArea } from "@/utils/desktop-window";
 
 interface ExplorerSidebarDockProps extends Pick<
@@ -23,7 +27,6 @@ interface ExplorerSidebarDockProps extends Pick<
   | "onCopyResumeCommand"
   | "onCopyAgentId"
   | "onCopyTerminalId"
-  | "onCopyFilePath"
   | "onReloadAgent"
   | "onRenameTab"
   | "onUseAutomaticNaming"
@@ -40,7 +43,7 @@ interface ExplorerSidebarDockProps extends Pick<
   normalizedWorkspaceId: string;
   isWorkspaceFocused: boolean;
   paneFocusSuspended: boolean;
-  closingTabIds: Set<string>;
+  closingTabIds: ReadonlySet<string>;
   onSelectTab: (paneId: string, tabId: string) => void;
   onCloseTab: (tabId: string) => Promise<void> | void;
   onReorderTabsInPane: (paneId: string, tabIds: string[]) => void;
@@ -68,7 +71,6 @@ export function ExplorerSidebarDock({
   onCopyResumeCommand,
   onCopyAgentId,
   onCopyTerminalId,
-  onCopyFilePath,
   onReloadAgent,
   onRenameTab,
   onUseAutomaticNaming,
@@ -81,6 +83,12 @@ export function ExplorerSidebarDock({
   headerAction,
 }: ExplorerSidebarDockProps) {
   const { activeDragTabId, tabDropPreview, externalDndContext } = useWorkspaceTabDrag();
+  const isCompact = useIsCompactFormFactor();
+  const trailing = useTrailingRegionLayout();
+  const headerActionWidth = headerAction
+    ? ICON_BUTTON_SIZES.large[controlSizingForLayout(isCompact)] + SPACING[1]
+    : 0;
+  const explorerTabRailWidth = Math.max(0, trailing.tabRailWidth - headerActionWidth);
   const paneState = useMemo(() => deriveWorkspacePaneState({ pane, tabs: uiTabs }), [pane, uiTabs]);
   const tabs = useMemo(() => paneState.tabs.map((tab) => tab.descriptor), [paneState.tabs]);
   const activeTabId = paneState.activeTabId;
@@ -126,9 +134,10 @@ export function ExplorerSidebarDock({
       <WindowChromeRegion corners="top-right">
         <View style={styles.dock} testID="workspace-explorer-sidebar">
           <WindowChromeSafeArea placement="inline" style={styles.tabRail}>
-            <TitlebarDragRegion />
+            <TitlebarDragSurface />
             <View style={styles.tabRow}>
               <WorkspaceDesktopTabsRow
+                availableWidth={explorerTabRailWidth}
                 host="explorer"
                 launchPurpose="supporting"
                 isFocused={isWorkspaceFocused}
@@ -137,7 +146,6 @@ export function ExplorerSidebarDock({
                 onCopyResumeCommand={onCopyResumeCommand}
                 onCopyAgentId={onCopyAgentId}
                 onCopyTerminalId={onCopyTerminalId}
-                onCopyFilePath={onCopyFilePath}
                 onReloadAgent={onReloadAgent}
                 onRenameTab={onRenameTab}
                 onUseAutomaticNaming={onUseAutomaticNaming}
@@ -188,6 +196,10 @@ const styles = StyleSheet.create((theme) => ({
     minWidth: 0,
     minHeight: 0,
     backgroundColor: theme.colors.surfaceSidebar,
+  },
+  tabRailDragSurface: {
+    position: "relative",
+    flexShrink: 0,
   },
   tabRail: {
     position: "relative",

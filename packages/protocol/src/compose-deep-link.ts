@@ -1,4 +1,4 @@
-import type { AgentDeepLinkTarget } from "./agent-deep-link.js";
+import type { PaseoInternalLinkTarget } from "./internal-link.js";
 
 // FORK(locator-compose): external source locations become unsent composer text.
 export interface ComposeDeepLinkTarget {
@@ -10,7 +10,7 @@ export interface ComposeDeepLinkTarget {
   column: number | null;
 }
 
-export type DesktopNavigationTarget = AgentDeepLinkTarget | ComposeDeepLinkTarget;
+export type DesktopNavigationTarget = PaseoInternalLinkTarget | ComposeDeepLinkTarget;
 
 export function parseComposeDeepLink(input: string): ComposeDeepLinkTarget | null {
   let url: URL;

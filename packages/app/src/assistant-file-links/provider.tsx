@@ -16,16 +16,22 @@ import type { AssistantFileLinkContext, GetDirectorySuggestions } from "./resolv
 export interface AssistantFileLinkDaemonClient {
   searchForge?: import("@getpaseo/client/internal/daemon-client").DaemonClient["searchForge"];
   readFile?: import("@getpaseo/client/internal/daemon-client").DaemonClient["readFile"];
+  readFileConditional?: import("@getpaseo/client/internal/daemon-client").DaemonClient["readFileConditional"];
   getDirectorySuggestions: GetDirectorySuggestions;
+  /** Without it, a link to a folder is taken for a file. */
+  listDirectory?: (root: string, path: string) => Promise<unknown>;
 }
 
 export interface AssistantFileLinkResolverConfig {
   client?: AssistantFileLinkDaemonClient | null;
   serverId?: string;
   enablePullRequestLinkPreviews?: boolean;
+  /** The workspace the Markdown belongs to, for actions that change its panes. */
+  workspaceId?: string;
   workspaceRoot?: string;
   relativePathBase?: string;
   onOpenWorkspaceFile?: (target: InlinePathTarget, disposition: OpenFileDisposition) => void;
+  onOpenBrowserUrl?: (url: string) => void;
   toast?: ToastApi | null;
 }
 
@@ -57,9 +63,11 @@ export function AssistantFileLinkResolverProvider({
   client,
   serverId,
   enablePullRequestLinkPreviews,
+  workspaceId,
   workspaceRoot,
   relativePathBase,
   onOpenWorkspaceFile,
+  onOpenBrowserUrl,
   toast,
   children,
 }: AssistantFileLinkResolverProviderProps) {
@@ -67,18 +75,22 @@ export function AssistantFileLinkResolverProvider({
     client,
     serverId,
     enablePullRequestLinkPreviews,
+    workspaceId,
     workspaceRoot,
     relativePathBase,
     onOpenWorkspaceFile,
+    onOpenBrowserUrl,
     toast,
   });
   configRef.current = {
     client,
     serverId,
     enablePullRequestLinkPreviews,
+    workspaceId,
     workspaceRoot,
     relativePathBase,
     onOpenWorkspaceFile,
+    onOpenBrowserUrl,
     toast,
   };
 

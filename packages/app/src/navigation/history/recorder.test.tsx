@@ -59,6 +59,8 @@ vi.mock("expo-router", async () => {
   };
 });
 
+import { ActionRegistryProvider } from "@/actions";
+import { createCoreRegistries } from "@/core-actions";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import type { HistoryEntry } from "./model";
 import { NavigationHistoryRecorder } from "./recorder";
@@ -100,7 +102,12 @@ describe("NavigationHistoryRecorder", () => {
     document.body.appendChild(container);
     root = createRoot(container);
     await act(async () => {
-      root?.render(<NavigationHistoryRecorder store={history} />);
+      const { actions, scopes } = createCoreRegistries();
+      root?.render(
+        <ActionRegistryProvider actions={actions} scopes={scopes}>
+          <NavigationHistoryRecorder store={history} />
+        </ActionRegistryProvider>,
+      );
     });
   });
 

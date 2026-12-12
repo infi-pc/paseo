@@ -56,6 +56,10 @@ function makeWorkspace(id = "ws-1"): SidebarWorkspaceEntry {
     scripts: [],
     hasRunningScripts: false,
     labels: [],
+    waitingOn: 0,
+    heartbeatCount: 0,
+    createdAt: null,
+    lastUserMessageAt: null,
   };
 }
 
@@ -73,7 +77,11 @@ function makeSession(overrides: Partial<SidebarSession> = {}): SidebarSession {
 }
 
 function makeSessionsContextValue(workspaceKey: string, sessions: SidebarSession[]) {
-  return { sessions: new Map([[workspaceKey, sessions]]), sections: [] };
+  return {
+    sessions: new Map([[workspaceKey, sessions]]),
+    sections: [],
+    unreadByProject: new Map(),
+  };
 }
 
 function renderHarness({

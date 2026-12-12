@@ -1,4 +1,8 @@
-import { parseAgentDeepLink, buildAgentDeepLinkRoute } from "@getpaseo/protocol/agent-deep-link";
+import {
+  parseInternalLink,
+  buildInternalLinkRoute,
+  type PaseoInternalLinkTarget,
+} from "@getpaseo/protocol/internal-link";
 import {
   buildComposeRoute,
   parseComposeDeepLink,
@@ -16,13 +20,13 @@ export function parseDesktopDeepLink(
     if (!input.toLowerCase().startsWith(prefix)) return null;
     input = `paseo:${input.slice(prefix.length)}`;
   }
-  return parseAgentDeepLink(input) ?? parseComposeDeepLink(input);
+  return parseInternalLink(input) ?? parseComposeDeepLink(input);
 }
 
 export function buildDesktopNavigationRoute(target: DesktopNavigationTarget): string {
-  return "kind" in target
+  return target.kind === "compose"
     ? buildComposeRoute(target, randomUUID())
-    : buildAgentDeepLinkRoute(target);
+    : buildInternalLinkRoute(target);
 }
 
 export function parseDesktopDeepLinkFromArgv(
@@ -38,25 +42,23 @@ export function parseDesktopDeepLinkFromArgv(
   return null;
 }
 
-export class AgentNavigationInbox {
+export const parseInternalLinkFromArgv = parseDesktopDeepLinkFromArgv;
+export class InternalNavigationInbox<TTarget = PaseoInternalLinkTarget> {
   private readonly readyWindows = new Set<number>();
-  private readonly pendingByWindow = new Map<number, DesktopNavigationTarget>();
+  private readonly pendingByWindow = new Map<number, TTarget>();
 
   windowLoading(webContentsId: number): void {
     this.readyWindows.delete(webContentsId);
   }
 
-  windowReady(webContentsId: number): DesktopNavigationTarget | null {
+  windowReady(webContentsId: number): TTarget | null {
     this.readyWindows.add(webContentsId);
     const pending = this.pendingByWindow.get(webContentsId) ?? null;
     this.pendingByWindow.delete(webContentsId);
     return pending;
   }
 
-  deliverOrQueue(
-    webContentsId: number,
-    target: DesktopNavigationTarget,
-  ): DesktopNavigationTarget | null {
+  deliverOrQueue(webContentsId: number, target: TTarget): TTarget | null {
     if (this.readyWindows.has(webContentsId)) {
       return target;
     }

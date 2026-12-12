@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { Text } from "react-native";
-import { GitPullRequest } from "lucide-react-native";
+import GitPullRequest from "lucide-react-native/icons/git-pull-request";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { HeaderToggleButton } from "@/components/headers/header-toggle-button";
 import {

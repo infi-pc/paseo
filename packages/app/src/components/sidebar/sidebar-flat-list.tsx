@@ -1,11 +1,12 @@
+import { SidebarDisplayPreferencesMenu } from "./display-preferences/menu";
 import type { InboxSection } from "./navigation/model";
 import { SidebarSessionsContext, WorkspaceSessionRows } from "./navigation/session-rows";
 import { useShowShortcutBadges } from "@/hooks/use-show-shortcut-badges";
 import { useWorkspaceRowPress } from "../../../modules/paseo-press-feedback";
 import { memo, useCallback, useMemo, useState, useContext, type ReactNode, type Ref } from "react";
 import { useTranslation } from "react-i18next";
-import { View, Text, ScrollView } from "react-native";
-import { NestableScrollContainer } from "react-native-draggable-flatlist";
+import { View, Text } from "react-native";
+import { SidebarListScroll } from "./sidebar-list-scroll";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { type SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
@@ -17,13 +18,13 @@ import { density } from "@/styles/density";
 import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
 
 import { useToast } from "@/contexts/toast-context";
-import { SidebarToastClearance } from "@/components/sidebar/sidebar-toast-region";
+
 import { useSidebarWorkspaceRename } from "@/workspace-rename";
 import { useWorkspaceClipboardActions } from "@/hooks/use-workspace-clipboard-actions";
 import { redirectIfArchivingActiveWorkspace } from "@/utils/sidebar-workspace-archive-redirect";
 import { useWorkspaceArchive } from "@/workspace/use-workspace-archive";
 import type { ShortcutKey } from "@/utils/format-shortcut";
-import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
+import { useShortcutKeys } from "@/keyboard";
 import { useWorkspaceReadState } from "@/hooks/use-workspace-read-state";
 import {
   SidebarWorkspaceRowFrame,
@@ -73,79 +74,79 @@ export function SidebarFlatWorkspaceList({
   const { t } = useTranslation();
   const showShortcutBadges = useShowShortcutBadges();
   const { sections } = useContext(SidebarSessionsContext);
-  const content = (
-    <>
-      {listHeaderComponent}
-      <View testID="sidebar-flat-workspaces">
-        {sections.map((section) =>
-          section.workspaces.length ? (
-            <View key={section.id}>
-              <InboxSectionHeader id={section.id} count={section.workspaces.length} />
-              {section.workspaces.map((workspace) => (
-                <View key={workspace.workspaceKey}>
-                  <StatusWorkspaceRow
-                    workspace={workspace}
-                    section={section.id}
-                    {...buildStatusRowProjectPresentation({
-                      workspace,
-                      projectIconByProjectViewKey,
-                      hostBadgeByServerId,
-                    })}
-                    shortcutNumber={shortcutIndexByWorkspaceKey.get(workspace.workspaceKey) ?? null}
-                    showShortcutBadge={showShortcutBadges}
-                    canPin={supportsPinningByServerId.get(workspace.serverId) === true}
-                    onToggleWorkspacePin={onToggleWorkspacePin}
-                    onWorkspacePress={onWorkspacePress}
-                  />
-                  <WorkspaceSessionRows
-                    workspace={workspace}
-                    section={section.id}
-                    onPress={onWorkspacePress}
-                  />
-                </View>
-              ))}
-            </View>
-          ) : null,
-        )}
-        {sections.every((section) => section.workspaces.length === 0) ? (
-          <Text style={styles.emptyNavigation}>{t("sidebar.navigation.empty")}</Text>
-        ) : null}
-      </View>
-      <SidebarToastClearance />
-    </>
-  );
+  const isCompact = useIsCompactFormFactor();
+  const firstSection = sections.find((section) => section.workspaces.length > 0);
+  const displayMenu = isCompact ? null : <SidebarDisplayPreferencesMenu />;
   return (
     <View style={styles.container}>
-      {platformIsNative ? (
-        <NestableScrollContainer
-          style={styles.list}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          testID="sidebar-flat-list-scroll"
-        >
-          {content}
-        </NestableScrollContainer>
-      ) : (
-        <ScrollView
-          style={styles.list}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          testID="sidebar-flat-list-scroll"
-        >
-          {content}
-        </ScrollView>
-      )}
+      <SidebarListScroll leading={listHeaderComponent} testID="sidebar-flat-list-scroll">
+        <View testID="sidebar-flat-workspaces">
+          {sections.map((section) =>
+            section.workspaces.length ? (
+              <View key={section.id}>
+                <InboxSectionHeader
+                  id={section.id}
+                  count={section.workspaces.length}
+                  actions={firstSection === section ? displayMenu : null}
+                />
+                {section.workspaces.map((workspace) => (
+                  <View key={workspace.workspaceKey}>
+                    <StatusWorkspaceRow
+                      workspace={workspace}
+                      section={section.id}
+                      {...buildStatusRowProjectPresentation({
+                        workspace,
+                        projectIconByProjectViewKey,
+                        hostBadgeByServerId,
+                      })}
+                      shortcutNumber={
+                        shortcutIndexByWorkspaceKey.get(workspace.workspaceKey) ?? null
+                      }
+                      showShortcutBadge={showShortcutBadges}
+                      canPin={supportsPinningByServerId.get(workspace.serverId) === true}
+                      onToggleWorkspacePin={onToggleWorkspacePin}
+                      onWorkspacePress={onWorkspacePress}
+                    />
+                    <WorkspaceSessionRows
+                      workspace={workspace}
+                      section={section.id}
+                      onPress={onWorkspacePress}
+                    />
+                  </View>
+                ))}
+              </View>
+            ) : null,
+          )}
+          {!firstSection ? (
+            <View style={styles.sectionHeader}>
+              <Text testID="sidebar-empty-inbox" style={styles.emptyNavigation}>
+                {t("sidebar.navigation.empty")}
+              </Text>
+              {displayMenu}
+            </View>
+          ) : null}
+        </View>
+      </SidebarListScroll>
     </View>
   );
 }
 
-function InboxSectionHeader({ id, count }: { id: InboxSection; count: number }) {
+function InboxSectionHeader({
+  id,
+  count,
+  actions,
+}: {
+  id: InboxSection;
+  count: number;
+  actions: ReactNode;
+}) {
   const { t } = useTranslation();
   return (
     <View style={styles.sectionHeader} testID={`sidebar-section-${id}`}>
       <Text accessibilityRole="header" style={styles.sectionTitle}>
         {t(`inboxSections.${id}`)} · {count}
       </Text>
+      {actions}
     </View>
   );
 }
@@ -317,9 +318,10 @@ function StatusWorkspaceRowWithMenu({
   }, [onToggleWorkspacePin, workspace]);
   const onTogglePin = canPin ? handleTogglePin : undefined;
 
-  const archiveShortcutKeys = useShortcutKeys("archive-workspace");
+  const archiveShortcutKeys = useShortcutKeys("paseo/workspace.archive");
   const { hasClearableAttention, canMarkUnread, clearAttention, markUnread } =
     useWorkspaceReadState({
+      statusBucket: workspace.statusBucket,
       serverId: workspace.serverId,
       workspaceId: workspace.workspaceId,
     });
@@ -702,6 +704,9 @@ function getStatusWorkspaceRowStyle({
 
 const styles = StyleSheet.create((theme) => ({
   sectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     padding: theme.spacing[2],
   },
   sectionTitle: {
@@ -710,21 +715,13 @@ const styles = StyleSheet.create((theme) => ({
     fontWeight: "600",
   },
   emptyNavigation: {
+    flex: 1,
     padding: theme.spacing[4],
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.base,
   },
   container: {
     flex: 1,
-  },
-  list: {
-    flex: 1,
-  },
-  listContent: {
-    paddingHorizontal: theme.spacing[2],
-    paddingTop: 2,
-    // Room for the sidebar toast comes from SidebarToastClearance at the end of the content.
-    paddingBottom: theme.spacing[4],
   },
   workspaceRowContainer: {
     position: "relative",

@@ -1,15 +1,11 @@
 import { canonicalGitHubPullRequestUrl } from "@getpaseo/protocol/git-remote";
 import { ForgeSearchItemSchema, type ForgeSearchItem } from "@getpaseo/protocol/messages";
 import { useFetchQuery } from "@/data/query";
-import { CircleDashed, CircleAlert, GitPullRequestDraft } from "lucide-react-native";
+import CircleDashed from "lucide-react-native/icons/circle-dashed";
+import CircleAlert from "lucide-react-native/icons/circle-alert";
+import GitPullRequestDraft from "lucide-react-native/icons/git-pull-request-draft";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
-import { forwardRef, useCallback, useEffect, useMemo, useState, type ComponentProps } from "react";
-import type {
-  CodeBlockRendererProps,
-  LinkRendererProps,
-  MarkdownRenderers,
-} from "react-native-enriched-markdown";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useAssistantFileLinkEnvironment, useFileLink } from "@/assistant-file-links";
 import { MARKDOWN_COPY_RECOGNIZED_LINK_ATTRIBUTE } from "@/assistant-selection-copy/markup";
@@ -18,15 +14,40 @@ import { classifyCheck, countCheckPresentations } from "@/git/check-presentation
 import { CheckPresentationIcon } from "@/git/check-presentation.view";
 import { mapCheckStatus } from "@/git/pull-request-panel/check-status";
 import { useHostFeature } from "@/runtime/host-features";
+import {
+  useEffect,
+  forwardRef,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type MouseEvent,
+} from "react";
+import {
+  registerKaTeXStyleLoader,
+  type CodeBlockRendererProps,
+  type LinkRendererProps,
+  type MarkdownRenderers,
+} from "react-native-enriched-markdown";
+import { buildInternalLinkRoute } from "@getpaseo/protocol/internal-link";
+import { classifyLink } from "@getpaseo/protocol/link-classification";
+import { parseFileProtocolUrl } from "@/assistant-file-links/parse";
+import { getIsElectron } from "@/constants/platform";
 import { useForgeShorthand } from "@/git/forge-shorthand";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { HighlightedCodeBlock } from "@/components/highlighted-code-block";
 import type { Theme } from "@/styles/theme";
+import { useStableEvent } from "@/hooks/use-stable-event";
+import { useOpenLinkMenu } from "./link-menu";
 import { MermaidFence } from "./fence/mermaid";
 import { observePrLink } from "./pr-link-visibility.web";
 import { readCachedPrPreview, writeCachedPrPreview } from "./pr-preview-cache.web";
 import { isRecognizedLink, markdownLinkSource } from "./source";
+import { PENDING_MARKDOWN_LINK } from "./streaming";
+import { MarkdownStreamingContext } from "./streaming-context";
+import { WebBlockquote } from "./quote-block.web";
 
 const ThemedCircleDashed = withUnistyles(CircleDashed);
 const ThemedCircleAlert = withUnistyles(CircleAlert);
@@ -59,7 +80,49 @@ const INLINE_STATUS_STYLE = {
 const PR_LINK_STYLE = { whiteSpace: "nowrap", overflowWrap: "normal" } as const;
 const WRAPPING_LINK_STYLE = { overflowWrap: "anywhere" } as const;
 
-function WebLink({ link, anchorProps, children }: LinkRendererProps) {
+function PendingWebLink({
+  anchorProps,
+  children,
+}: Pick<LinkRendererProps, "anchorProps" | "children">) {
+  const style = useMemo(
+    () => ({ ...anchorProps.style, overflowWrap: "anywhere" as const }),
+    [anchorProps.style],
+  );
+  return <span style={style}>{children}</span>;
+}
+
+function WebLink(props: LinkRendererProps) {
+  const streaming = useContext(MarkdownStreamingContext);
+  if (streaming && props.link.url === PENDING_MARKDOWN_LINK) {
+    return <PendingWebLink anchorProps={props.anchorProps}>{props.children}</PendingWebLink>;
+  }
+  return <InteractiveWebLink {...props} />;
+}
+
+function resolveWebAnchorHref(rawHref: string | undefined): string | undefined {
+  if (!rawHref) return undefined;
+  if (parseFileProtocolUrl(rawHref) || /^[A-Za-z]:[\\/]/.test(rawHref)) {
+    return rawHref;
+  }
+  const classified = classifyLink(rawHref);
+  if (classified.kind === "block") {
+    // Blocked schemes and unroutable paseo:// links become inert spans.
+    // Non-URL strings (reason === "invalid") stay intact for relative/workspace file paths.
+    return classified.reason === "invalid" ? rawHref : undefined;
+  }
+  if (classified.kind === "internal") {
+    // On plain browser Web, rewrite navigable paseo:// links to their in-app route so
+    // middle-click opens a new Paseo Web tab instead of launching Desktop. On Electron,
+    // keep paseo:// so setWindowOpenHandler routes it through the desktop opener.
+    return getIsElectron() ? rawHref : buildInternalLinkRoute(classified.target);
+  }
+  return rawHref;
+}
+
+function webTooltip(destination: string) {
+  return /^https?:\/\//i.test(destination) ? destination : null;
+}
+function InteractiveWebLink({ link, anchorProps, children }: LinkRendererProps) {
   const forgeShorthand = useForgeShorthand();
   // A forge reference like `#12` carries its web URL so hover, copy and new-tab opens work.
   const forgeUrl = link.sourceType === "text" ? forgeShorthand?.resolve(link.url) : null;
@@ -67,7 +130,7 @@ function WebLink({ link, anchorProps, children }: LinkRendererProps) {
     forgeUrl ? markdownLinkSource(forgeUrl) : markdownLinkSource(link.url, link.sourceType),
   );
   const destination = forgeUrl ?? link.url;
-  const tooltip = tooltipPath ?? (/^https?:\/\//i.test(destination) ? destination : null);
+  const tooltip = tooltipPath ?? webTooltip(destination);
   const absolutePath =
     target && tooltipPath && !tooltipPath.startsWith(target.path) ? target.path : null;
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -95,6 +158,7 @@ function WebLink({ link, anchorProps, children }: LinkRendererProps) {
     },
     [originalRef],
   );
+  const resolvedHref = resolveWebAnchorHref(forgeUrl ?? anchorProps.href);
   const [hovered, setHovered] = useState(false);
   const handleMouseEnter = useCallback(() => setHovered(true), []);
   const handleMouseLeave = useCallback(() => setHovered(false), []);
@@ -102,9 +166,9 @@ function WebLink({ link, anchorProps, children }: LinkRendererProps) {
     () => ({
       ...anchorProps.style,
       ...(prUrl ? PR_LINK_STYLE : WRAPPING_LINK_STYLE),
-      ...(hovered ? LINK_HOVER_STYLE : null),
+      ...(hovered && resolvedHref !== undefined ? LINK_HOVER_STYLE : null),
     }),
-    [anchorProps.style, hovered, prUrl],
+    [anchorProps.style, hovered, resolvedHref, prUrl],
   );
   // Selection copy pastes a link Paseo recognized as the text the reply showed.
   const recognized = isRecognizedLink(link);
@@ -115,14 +179,25 @@ function WebLink({ link, anchorProps, children }: LinkRendererProps) {
         : anchorProps,
     [anchorProps, recognized],
   );
+  const openLinkMenu = useOpenLinkMenu();
+  const handleContextMenu = useStableEvent((event: MouseEvent) => {
+    const point = { x: event.pageX, y: event.pageY };
+    if (!openLinkMenu?.({ url: link.url, sourceType: link.sourceType }, point)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  if (resolvedHref === undefined) {
+    return <span style={anchorStyle}>{children}</span>;
+  }
   const anchor = (
     <a
       {...copyAnchorProps}
+      href={resolvedHref}
       ref={prUrl ? trackAnchor : originalRef}
-      href={forgeUrl ?? anchorProps.href}
-      style={anchorStyle}
       onMouseEnter={handleMouseEnter}
+      style={anchorStyle}
       onMouseLeave={handleMouseLeave}
+      onContextMenu={handleContextMenu}
     >
       {prUrl ? <InlinePullRequestStatus {...preview} /> : null}
       {children}
@@ -430,4 +505,13 @@ const styles = StyleSheet.create((theme) => ({
   },
 }));
 
-export const WEB_RENDERERS: MarkdownRenderers = { codeBlock: WebCodeBlock, link: WebLink };
+registerKaTeXStyleLoader(async () => {
+  const mod = await import("./katex-styles.web");
+  mod.ensureKaTeXStyles();
+});
+
+export const WEB_RENDERERS: MarkdownRenderers = {
+  codeBlock: WebCodeBlock,
+  link: WebLink,
+  blockquote: WebBlockquote,
+};

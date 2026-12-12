@@ -71,3 +71,21 @@ test("keeps project navigation and display preferences reachable when every work
     await alpha.cleanup();
   }
 });
+
+test("switches from status grouping back to Inbox via the project rail", async ({ page }) => {
+  const alpha = await seedWorkspace({ repoPrefix: "project-grouping-" });
+  try {
+    await gotoAppShell(page, alpha);
+    await selectSidebarInbox(page);
+    await page.getByTestId("sidebar-display-preferences-menu").click();
+    await page.getByTestId("sidebar-display-show").click();
+    await page.getByTestId("sidebar-display-grouping").click();
+    await page.getByTestId("sidebar-grouping-status").click();
+    await expect(page.getByTestId("sidebar-status-list-scroll")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await selectSidebarInbox(page);
+    await expect(page.getByTestId("sidebar-status-list-scroll")).toHaveCount(0);
+  } finally {
+    await alpha.cleanup();
+  }
+});

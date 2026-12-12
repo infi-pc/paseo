@@ -1,6 +1,5 @@
-import { useHostFeatureMap } from "@/runtime/host-features";
+import { useHostFeatureAvailabilityMap } from "@/runtime/host-features";
 import { useCallback, useEffect, useMemo } from "react";
-import { shallow } from "zustand/shallow";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { useSessionStore } from "@/stores/session-store";
@@ -8,19 +7,21 @@ import { useWorkspaceDirectoryServerIds } from "@/stores/session-store-hooks";
 import { workspaceEqualityFns } from "@/stores/session-store-hooks/selectors";
 import { useWorkspaceStructure } from "@/stores/session-store-hooks";
 import { getHostRuntimeStore, useHostRegistryLoaded, useHosts } from "@/runtime/host-runtime";
+import { resolveProjectSort } from "@/components/sidebar/sidebar-sort";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import {
   createSidebarWorkspacePlacementSelector,
   computeSidebarOrderUpdates,
   createSidebarWorkspaceEntry,
-  deriveProjectStatus,
+  deriveProjectStatusBucket,
   deriveSidebarLoadingState,
   type ProjectStatusSession,
   type SidebarProjectEntry,
   type SidebarWorkspaceEntry,
   type SidebarWorkspacePlacement,
 } from "./sidebar-workspaces-view-model";
+import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 
 export {
   appendMissingOrderKeys,
@@ -48,16 +49,16 @@ export {
  *
  * `SidebarProjectEntry` is structural — it carries workspace identity but no status — and
  * `ProjectBlock` is memoized on that stable reference, so the row can't learn about a
- * child's status without its own subscription. Compares the bucket and timestamp, so status churn in a
+ * child's status without its own subscription. Returns a primitive, so status churn in a
  * project only re-renders the row when the aggregate actually moves.
  *
  * Pass `enabled: false` while the project is expanded: the child rows show their own dots
  * and the selector is pure cost.
  */
-export function useSidebarProjectStatus(input: {
+export function useSidebarProjectStatusBucket(input: {
   workspaces: readonly SidebarWorkspacePlacement[];
   enabled: boolean;
-}): ReturnType<typeof deriveProjectStatus> | null {
+}): SidebarStateBucket | null {
   const { workspaces, enabled } = input;
   const pendingCreateAttempts = useStoreWithEqualityFn(
     useCreateFlowStore,
@@ -68,7 +69,7 @@ export function useSidebarProjectStatus(input: {
   const selector = useCallback(
     (state: { sessions: Record<string, ProjectStatusSession | undefined> }) => {
       if (!enabled) return null;
-      return deriveProjectStatus({
+      return deriveProjectStatusBucket({
         workspaces,
         sessions: state.sessions,
         pendingCreateAttempts,
@@ -77,7 +78,7 @@ export function useSidebarProjectStatus(input: {
     [enabled, pendingCreateAttempts, workspaces],
   );
 
-  return useStoreWithEqualityFn(useSessionStore, selector, shallow);
+  return useStoreWithEqualityFn(useSessionStore, selector, Object.is);
 }
 
 const EMPTY_ORDER: string[] = [];
@@ -141,9 +142,15 @@ export function useSidebarWorkspacesList(options?: {
   const directoryServerIds = useWorkspaceDirectoryServerIds(serverIds);
 
   const workspaceSort = useSidebarViewStore((state) => state.workspaceSort);
-  const sortSupport = useHostFeatureMap(directoryServerIds, "workspaceSortTimes");
-  const workspaceSortSupported = [...sortSupport.values()].every(Boolean);
-  const sort = workspaceSort === "manual" || workspaceSortSupported ? workspaceSort : undefined;
+  const groupMode = useSidebarViewStore((state) => state.groupMode);
+  const sortSupport = useHostFeatureAvailabilityMap(directoryServerIds, "workspaceSortTimes");
+  // Cached workspaces are visible before their host sends server info.
+  const workspaceSortSupported = ![...sortSupport.values()].includes(false);
+  const projectSort = resolveProjectSort(workspaceSort);
+  const sort =
+    groupMode === "project" && (projectSort === "manual" || workspaceSortSupported)
+      ? projectSort
+      : undefined;
   const { projects: hostProjects } = useWorkspaceStructure(directoryServerIds, sort);
 
   const selectPlacements = useMemo(createSidebarWorkspacePlacementSelector, []);
@@ -188,19 +195,35 @@ export function useSidebarWorkspacesList(options?: {
     }
   }, [isActive, runtime, serverIds]);
 
-  const loadingState = deriveSidebarLoadingState({
+  const { isLoading, isInitialLoad, isRevalidating } = deriveSidebarLoadingState({
     isActive,
     serverIds,
     hydratedServerIds: directoryServerIds,
     hasProjects: projects.length > 0,
   });
 
-  return {
-    workspaceSortSupported,
-    workspacePlacements,
-    projects,
-    projectNamesByViewKey,
-    ...loadingState,
-    refreshAll,
-  };
+  // The sidebar model spreads this into the value every sidebar surface reads, so it changes only
+  // when one of its fields does.
+  return useMemo(
+    () => ({
+      workspaceSortSupported,
+      workspacePlacements,
+      projects,
+      projectNamesByViewKey,
+      isLoading,
+      isInitialLoad,
+      isRevalidating,
+      refreshAll,
+    }),
+    [
+      workspaceSortSupported,
+      workspacePlacements,
+      projects,
+      projectNamesByViewKey,
+      isLoading,
+      isInitialLoad,
+      isRevalidating,
+      refreshAll,
+    ],
+  );
 }

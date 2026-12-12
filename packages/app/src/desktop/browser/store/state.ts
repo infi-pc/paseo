@@ -1,23 +1,16 @@
 import { z } from "zod";
+import { DEFAULT_BROWSER_PROFILE_SLUG, isNamedBrowserProfileSlug } from "../profiles";
 
-const BrowserViewportSchema = z.discriminatedUnion("mode", [
-  z.strictObject({
-    mode: z.literal("responsive"),
-    // FORK(browser-scale): Existing tabs adopt the same preview scale as new tabs.
-    scale: z.number().min(0.25).max(2).default(0.75),
-  }),
-  z.strictObject({
-    mode: z.literal("fixed"),
-    width: z.number().positive(),
-    height: z.number().positive(),
-  }),
-]);
+export type BrowserViewport =
+  | { mode: "responsive"; scale: number }
+  | { mode: "fixed"; width: number; height: number };
 
-export type BrowserViewport = z.infer<typeof BrowserViewportSchema>;
+export type BrowserRoutingMode = "host" | "local";
 
 export const RESPONSIVE_BROWSER_VIEWPORT: BrowserViewport = { mode: "responsive", scale: 0.75 };
 
 export interface BrowserRecord {
+  profileSlug: string;
   browserId: string;
   url: string;
   title: string;
@@ -27,6 +20,7 @@ export interface BrowserRecord {
   faviconUrl: string | null;
   lastError: string | null;
   viewport: BrowserViewport;
+  routingMode?: BrowserRoutingMode;
   createdAt: number;
 }
 
@@ -36,7 +30,36 @@ export interface BrowserIndexState {
   browsersById: Record<string, BrowserRecord>;
 }
 
+const BrowserViewportSchema = z.discriminatedUnion("mode", [
+  z.strictObject({
+    mode: z.literal("responsive"),
+    scale: z.number().min(0.25).max(2).default(0.75),
+  }),
+  z.strictObject({
+    mode: z.literal("fixed"),
+    width: z.number().positive(),
+    height: z.number().positive(),
+  }),
+]);
+
+const BrowserRoutingModeSchema = z.enum(["host", "local"]);
+
+function normalizeProfileSlug(value: string | undefined): string {
+  if (!value || value === DEFAULT_BROWSER_PROFILE_SLUG) {
+    return DEFAULT_BROWSER_PROFILE_SLUG;
+  }
+  return isNamedBrowserProfileSlug(value) ? value : DEFAULT_BROWSER_PROFILE_SLUG;
+}
+
+const BrowserProfileSlugSchema = z
+  .string()
+  .refine((value) => value === DEFAULT_BROWSER_PROFILE_SLUG || isNamedBrowserProfileSlug(value))
+  .optional()
+  .default(DEFAULT_BROWSER_PROFILE_SLUG)
+  .catch(DEFAULT_BROWSER_PROFILE_SLUG);
+
 const BrowserRecordSchema = z.strictObject({
+  profileSlug: BrowserProfileSlugSchema,
   browserId: z.string(),
   url: z.string(),
   title: z.string(),
@@ -46,6 +69,7 @@ const BrowserRecordSchema = z.strictObject({
   faviconUrl: z.string().nullable(),
   lastError: z.string().nullable(),
   viewport: BrowserViewportSchema.optional().default(RESPONSIVE_BROWSER_VIEWPORT),
+  routingMode: BrowserRoutingModeSchema.optional(),
   createdAt: z.number(),
 });
 
@@ -63,19 +87,21 @@ export function createFixedBrowserViewport(width: number, height: number): Brows
 
 export function normalizeBrowserViewport(value: unknown): BrowserViewport {
   const result = BrowserViewportSchema.safeParse(value);
-  if (!result.success) {
-    return RESPONSIVE_BROWSER_VIEWPORT;
-  }
+  if (!result.success) return RESPONSIVE_BROWSER_VIEWPORT;
   return result.data.mode === "fixed"
     ? createFixedBrowserViewport(result.data.width, result.data.height)
     : result.data;
 }
 
 function browserViewportsEqual(left: BrowserViewport, right: BrowserViewport): boolean {
-  if (left.mode === "responsive") {
-    return right.mode === "responsive" && left.scale === right.scale;
-  }
-  return right.mode === "fixed" && left.width === right.width && left.height === right.height;
+  return (
+    left.mode === right.mode &&
+    ((left.mode === "responsive" && right.mode === "responsive" && left.scale === right.scale) ||
+      (right.mode === "fixed" &&
+        left.mode === "fixed" &&
+        left.width === right.width &&
+        left.height === right.height))
+  );
 }
 
 export function normalizeBrowserIndexState(value: unknown): BrowserIndexState {
@@ -108,14 +134,28 @@ export function normalizeBrowserUrl(value: string | null | undefined): string {
   return `https://${trimmed}`;
 }
 
+export function resolveBrowserRoutingMode(
+  record: Pick<BrowserRecord, "routingMode"> | null | undefined,
+  isRemoteHost: boolean,
+): BrowserRoutingMode {
+  if (!isRemoteHost) {
+    return "local";
+  }
+  return record?.routingMode === "local" ? "local" : "host";
+}
+
 export function createBrowserRecord(input: {
   browserId: string;
   initialUrl: string | null | undefined;
+  routingMode?: BrowserRoutingMode;
+  profileSlug?: string;
   now: number;
 }): BrowserRecord {
+  const url = input.initialUrl == null ? "about:blank" : normalizeBrowserUrl(input.initialUrl);
   return {
     browserId: input.browserId,
-    url: normalizeBrowserUrl(input.initialUrl),
+    profileSlug: normalizeProfileSlug(input.profileSlug),
+    url,
     title: "",
     isLoading: false,
     canGoBack: false,
@@ -123,6 +163,7 @@ export function createBrowserRecord(input: {
     faviconUrl: null,
     lastError: null,
     viewport: RESPONSIVE_BROWSER_VIEWPORT,
+    ...(input.routingMode ? { routingMode: input.routingMode } : {}),
     createdAt: input.now,
   };
 }
@@ -144,21 +185,28 @@ export function applyBrowserPatch<S extends BrowserIndexState>(
   const nextViewport = patch.viewport
     ? normalizeBrowserViewport(patch.viewport)
     : existing.viewport;
+  const nextProfileSlug =
+    patch.profileSlug !== undefined
+      ? normalizeProfileSlug(patch.profileSlug)
+      : existing.profileSlug;
   const nextRecord: BrowserRecord = {
     ...existing,
     ...patch,
+    profileSlug: nextProfileSlug,
     viewport: nextViewport,
     url: normalizeBrowserUrl(patch.url ?? existing.url),
   };
 
   if (
     nextRecord.url === existing.url &&
+    nextRecord.profileSlug === existing.profileSlug &&
     nextRecord.title === existing.title &&
     nextRecord.isLoading === existing.isLoading &&
     nextRecord.canGoBack === existing.canGoBack &&
     nextRecord.canGoForward === existing.canGoForward &&
     nextRecord.faviconUrl === existing.faviconUrl &&
     nextRecord.lastError === existing.lastError &&
+    nextRecord.routingMode === existing.routingMode &&
     browserViewportsEqual(nextRecord.viewport, existing.viewport)
   ) {
     return state;

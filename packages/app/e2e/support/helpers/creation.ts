@@ -2,6 +2,7 @@ import type { WorkspaceCreateRequest } from "@getpaseo/protocol/messages";
 import { expect, type Page } from "@playwright/test";
 import { daemonWsRoutePattern } from "./daemon-port";
 import { gotoAppShell } from "./app";
+import { approveClientPluginsInUi } from "./plugin-execution-approval";
 import { gotoWorkspace } from "./launcher";
 import { fillComposerDraft } from "./composer";
 import { createAgentTabFromMenu } from "./workspace-tabs";
@@ -17,7 +18,7 @@ import {
   workspaceDeckEntryLocator,
 } from "./workspace-ui";
 import { getServerId } from "./server-id";
-import { revealSidebarProjectWorkspaces, selectSidebarProject } from "./sidebar";
+import { revealSidebarProjectWorkspaces } from "./sidebar";
 import { WORKSPACE_DECK_MAX_MOUNTED_WORKSPACES } from "@/screens/workspace/workspace-deck-retention";
 import type { installDaemonWebSocketGate } from "./daemon-websocket-gate";
 
@@ -146,15 +147,20 @@ export async function createCreationScenario(page: Page) {
   const evictionWorkspaceIds = new Set<string>();
   return {
     cleanup: project.cleanup,
-    async openWorkspaceForm(isolation: "local" | "worktree") {
-      await gotoAppShell(page, project);
+    async openWorkspaceForm(
+      isolation: "local" | "worktree",
+      options?: { approvePlugins?: readonly string[] },
+    ) {
+      await gotoAppShell(page);
+      if (options?.approvePlugins?.length) {
+        await approveClientPluginsInUi(page, options.approvePlugins);
+      }
       await waitForSidebarHydration(page);
       await openNewWorkspaceComposer(page, project);
       await selectWorkspaceIsolation(page, isolation);
     },
     async openAgentDraft() {
       await gotoWorkspace(page, project.workspaceId);
-      await selectSidebarProject(page, project.projectKey);
       await createAgentTabFromMenu(page);
     },
     async startAnotherDraft() {
@@ -292,7 +298,6 @@ export async function createCreationScenario(page: Page) {
         });
         if (!result.workspace) throw new Error(result.error ?? "Failed to seed eviction workspace");
         evictionWorkspaceIds.add(result.workspace.id);
-        await revealSidebarProjectWorkspaces(page, project.projectKey);
         await switchWorkspaceViaSidebar({
           page,
           serverId: getServerId(),

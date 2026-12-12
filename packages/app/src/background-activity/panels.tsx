@@ -1,7 +1,7 @@
 import { BackgroundActivityPanel } from "./activity-panel";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
-import { Activity } from "lucide-react-native";
+import Activity from "lucide-react-native/icons/activity";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import invariant from "tiny-invariant";

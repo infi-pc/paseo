@@ -36,7 +36,7 @@ export function LanguageOverlay({ actions }: { actions: LanguageActions }) {
     },
     [actions],
   );
-  const setScope = useOverlayRegistration({
+  const { ref: setScope } = useOverlayRegistration({
     keys: ["Escape"],
     active: isWeb && ownsFocus,
     layer,

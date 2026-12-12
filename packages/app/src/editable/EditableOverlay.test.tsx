@@ -2,12 +2,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useCallback, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  KeyboardActionDispatcherProvider,
-  useKeyboardActionDispatcher,
-} from "@/keyboard/keyboard-action-dispatcher-context";
-import { DEFAULT_BINDINGS, resolveKeyboardShortcut } from "@/keyboard/keyboard-shortcuts";
-import { routeKeyboardShortcut } from "@/keyboard/route-shortcut";
+import { CoreRegistriesProvider } from "@/core-actions/testing";
+import { CORE_BINDINGS } from "@/core-actions/internal/bindings";
+import { useKeybindingRegistry } from "@/keyboard";
 import { EditableOverlay } from "./EditableOverlay.web";
 import { EditableStatusPill } from "./EditableStatusPill.web";
 import type { EditableDesktopBridge, EditableDesktopStatus } from "./types";
@@ -280,30 +277,15 @@ const status: EditableDesktopStatus = {
 
 function setup() {
   function Fixture() {
-    const dispatcher = useKeyboardActionDispatcher();
+    const dispatcher = useKeybindingRegistry();
     const onKeyDown = useCallback(
       (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-        const { match } = resolveKeyboardShortcut({
-          event: event.nativeEvent,
-          context: {
-            isMac: false,
-            usesDesktopBindings: false,
-            focusScope: "other",
-            commandCenterOpen: false,
-          },
-          chordState: { candidateIndices: [], step: 0, timeoutId: null },
-          onChordReset: () => {},
-        });
-        if (!match) return;
-        const routed = routeKeyboardShortcut(match, {
-          pathname: "/workspaces",
-          isMobile: false,
+        dispatcher.dispatchKeyDown(event.nativeEvent, {
+          isMac: false,
+          usesDesktopBindings: false,
+          focusScope: "other",
           commandCenterOpen: false,
-          shortcutsDialogOpen: false,
-          sidebarShortcutTargets: [],
-          navigationActiveWorkspace: null,
         });
-        if (routed.kind === "dispatch") dispatcher.dispatch(routed.action);
       },
       [dispatcher],
     );
@@ -324,9 +306,9 @@ function setup() {
   }
   const pageClick = vi.fn();
   render(
-    <KeyboardActionDispatcherProvider>
+    <CoreRegistriesProvider>
       <Fixture />
-    </KeyboardActionDispatcherProvider>,
+    </CoreRegistriesProvider>,
   );
   const target = screen.getByRole("button", { name: "Page action" });
   const shortcut = () =>
@@ -368,8 +350,8 @@ afterEach(() => {
 describe("Editable overlay", () => {
   it("uses a unique chord and toggles pick mode without desktop preload", () => {
     expect(
-      DEFAULT_BINDINGS.filter(({ combo }) => combo === "Alt+Shift+F8").map(({ action }) => action),
-    ).toEqual(["editable.pick"]);
+      CORE_BINDINGS.filter(({ combo }) => combo === "Alt+Shift+F8").map(({ actionId }) => actionId),
+    ).toEqual(["paseo/editable.pick"]);
     const { shortcut } = setup();
     shortcut();
     expect(screen.getByText("Click a component to ask or edit. Esc to cancel.")).toBeTruthy();

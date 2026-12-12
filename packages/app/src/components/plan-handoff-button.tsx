@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ArrowRight } from "lucide-react-native";
+import ArrowRight from "lucide-react-native/icons/arrow-right";
 import { buildAgentDeepLink } from "@getpaseo/protocol/agent-deep-link";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/contexts/toast-context";

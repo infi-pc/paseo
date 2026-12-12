@@ -25,6 +25,31 @@ describe("claude tool-call mapper", () => {
     });
     expect(item?.metadata).toMatchObject({ "paseo.toolCallTitle": "Show working tree status" });
   });
+  it.each([
+    { name: "mcp__test_mcp__echo_ping", mcp: { server: "test_mcp", tool: "echo_ping" } },
+    // Claude writes characters outside [a-zA-Z0-9_-] as "_".
+    { name: "mcp__my_docs__search", mcp: { server: "my.docs", tool: "search" } },
+    { name: "mcp__team__wiki__read", mcp: { server: "team__wiki", tool: "read" } },
+    // Servers Claude loads on its own still split at the first separator.
+    {
+      name: "mcp__claude_ai_Gmail__get_message",
+      mcp: { server: "claude_ai_Gmail", tool: "get_message" },
+    },
+    { name: "mcp__paseo__speak", mcp: { server: "paseo", tool: "speak" } },
+    { name: "Bash", mcp: undefined },
+    { name: "mcp__", mcp: undefined },
+  ])("reads the MCP identity of $name", ({ name, mcp }) => {
+    const item = mapClaudeCompletedToolCall({
+      callId: "claude-mcp-1",
+      name,
+      input: {},
+      output: null,
+      mcpServerNames: ["test_mcp", "my.docs", "team__wiki"],
+    });
+
+    expect(expectMapped(item).mcp).toEqual(mcp);
+  });
+
   // Claude streams a tool_use block with `input: {}` first, then the arguments as partial JSON.
   // An optional argument can complete before the identifying one.
   it.each([

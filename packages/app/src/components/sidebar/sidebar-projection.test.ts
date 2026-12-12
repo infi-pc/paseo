@@ -1,23 +1,17 @@
-import { visibleRailProjectCount } from "./navigation/project-order";
-import {
-  buildSessionActivity,
-  groupMainFolderWorkspaces,
-  buildWorkspaceSessions,
-  workspaceSection,
-  sessionIsVisible,
-  type NavigationAgent,
-  retainSessionKeys,
-  sortBySessionActivity,
-  INBOX_ACTIVITY_WINDOW_MS,
-} from "./navigation/model";
-import { useSidebarNavigationStore } from "./navigation/store";
+import { i18n } from "@/i18n/i18next";
 import { describe, expect, it } from "vitest";
 import type {
   SidebarProjectEntry,
   SidebarWorkspaceEntry,
   SidebarWorkspacePlacement,
 } from "@/hooks/use-sidebar-workspaces-list";
-import { buildSidebarProjection } from "./sidebar-projection";
+import {
+  buildSidebarProjection,
+  buildSidebarShortcutModel,
+  buildSidebarStructuralProjection,
+  buildSidebarWorkspaceGroups,
+} from "./sidebar-projection";
+import type { SidebarSort } from "./sidebar-sort";
 
 function makeWorkspace(
   id: string,
@@ -43,6 +37,10 @@ function makeWorkspace(
     currentBranch: null,
     statusBucket,
     statusEnteredAt: null,
+    waitingOn: 0,
+    heartbeatCount: 0,
+    createdAt: null,
+    lastUserMessageAt: null,
     archivingAt: null,
     diffStat: null,
     prHint: null,
@@ -76,7 +74,12 @@ function makeProject(
   };
 }
 
-function projectionInput(options?: { pinnedCollapsed?: boolean }) {
+function projectionInput(options?: {
+  groupMode?: "project" | "status" | "none";
+  workspaceSort?: SidebarSort;
+  pinnedCollapsed?: boolean;
+  workspacesCollapsed?: boolean;
+}) {
   const pinned = makeWorkspace("pinned", "running");
   const unpinned = makeWorkspace("unpinned", "needs_input");
   return {
@@ -91,8 +94,14 @@ function projectionInput(options?: { pinnedCollapsed?: boolean }) {
       [unpinned.entry.workspaceKey, unpinned.entry],
     ]),
     projectNamesByViewKey: new Map([["project", "Project"]]),
+    groupMode: options?.groupMode ?? ("project" as const),
+    workspaceSort: options?.workspaceSort ?? ("created" as const),
+    workspaceSortSupported: true,
     pinnedCollapsed: options?.pinnedCollapsed ?? false,
+    workspacesCollapsed: options?.workspacesCollapsed ?? false,
     collapsedProjectKeys: new Set<string>(),
+    collapsedWorkspaceGroupKeys: new Set<string>(),
+    t: i18n.t,
   };
 }
 
@@ -100,11 +109,11 @@ function projectionInput(options?: { pinnedCollapsed?: boolean }) {
  * Two projects, one workspace each, both labelled — so every grouping mode puts rows from more
  * than one project on screen, and a mode that asked for fewer icons than it renders would show it.
  */
-function twoProjectInput() {
+function twoProjectInput(groupMode: "project" | "status" | "none") {
   const first = makeWorkspace("first", "running", ["Urgent"], "project");
   const second = makeWorkspace("second", "needs_input", ["Backend"], "other-project");
   return {
-    ...projectionInput(),
+    ...projectionInput({ groupMode }),
     projects: [makeProject([first.placement]), makeProject([second.placement], "other-project")],
     pinnedKeys: { pinnedWorkspaceKeys: [], pinnedAtByKey: {} },
     workspaceEntriesByKey: new Map([
@@ -118,17 +127,36 @@ function twoProjectInput() {
   };
 }
 
+function rowIds(rows: readonly { workspaceId: string }[] | undefined): string[] {
+  return (rows ?? []).map((entry) => entry.workspaceId);
+}
+
 describe("buildSidebarProjection", () => {
-  it("fetches project icons for every rendered project and Inbox row", () => {
-    const input = twoProjectInput();
-    for (const flatWorkspaces of [undefined, [...input.workspaceEntriesByKey.values()]]) {
-      const projection = buildSidebarProjection({ ...input, flatWorkspaces });
-      expect(projection.projectIconTargets.map((target) => target.projectViewKey).sort()).toEqual([
-        "other-project",
-        "project",
-      ]);
-    }
-  });
+  // The rule that outlived the bug it was written for: a project icon is fetched per project, so
+  // whatever a mode groups by, the rows it produces can only reference projects already covered.
+  for (const groupMode of ["project", "status", "none"] as const) {
+    it(`covers every row ${groupMode} grouping renders with a project icon target`, () => {
+      const projection = buildSidebarProjection(twoProjectInput(groupMode));
+      const covered = new Set(projection.projectIconTargets.map((target) => target.projectViewKey));
+
+      // Every leading visual the sidebar can paint from this projection: pinned rows, grouped
+      // rows, project headers and the rows under them.
+      const renderedProjectViewKeys = new Set<string>();
+      for (const entry of projection.pinnedGroups.pinnedChats) {
+        renderedProjectViewKeys.add(entry.projectViewKey);
+      }
+      for (const group of projection.workspaceGroups) {
+        for (const entry of group.rows) renderedProjectViewKeys.add(entry.projectViewKey);
+      }
+      for (const project of projection.pinnedGroups.unpinnedProjects) {
+        renderedProjectViewKeys.add(project.viewKey);
+        for (const entry of project.workspaces) renderedProjectViewKeys.add(entry.projectViewKey);
+      }
+
+      expect([...renderedProjectViewKeys].sort()).toEqual(["other-project", "project"]);
+      expect([...renderedProjectViewKeys].filter((viewKey) => !covered.has(viewKey))).toEqual([]);
+    });
+  }
 
   it("uses one pin-aware projection for project rows and shortcut order", () => {
     const projection = buildSidebarProjection(projectionInput());
@@ -144,230 +172,187 @@ describe("buildSidebarProjection", () => {
     ]);
   });
 
+  it("keeps pinned chats above status groups and removes them from those groups", () => {
+    const projection = buildSidebarProjection(projectionInput({ groupMode: "status" }));
+
+    expect(projection.workspaceGroups.map((group) => group.key)).toEqual(["needs_input"]);
+    expect(rowIds(projection.workspaceGroups[0]?.rows)).toEqual(["unpinned"]);
+    expect(projection.shortcutModel.shortcutTargets).toEqual([
+      { serverId: "srv", workspaceId: "pinned" },
+      { serverId: "srv", workspaceId: "unpinned" },
+    ]);
+  });
+
   it("does not number pinned chats while the pinned section is collapsed", () => {
-    const projection = buildSidebarProjection(projectionInput({ pinnedCollapsed: true }));
+    const projection = buildSidebarProjection(
+      projectionInput({ groupMode: "status", pinnedCollapsed: true }),
+    );
 
     expect(projection.shortcutModel.shortcutTargets).toEqual([
       { serverId: "srv", workspaceId: "unpinned" },
     ]);
   });
-});
+  // The open workspace's row stays under a folded header, but like every row a fold hides, it
+  // takes no number: Cmd+1 to 9 walk the rows of open containers only.
+  for (const groupMode of ["project", "status", "none"] as const) {
+    it(`does not number any row under a folded Workspaces section in ${groupMode} grouping`, () => {
+      const projection = buildSidebarProjection(
+        projectionInput({ groupMode, workspacesCollapsed: true }),
+      );
 
-// FORK(project-navigation): Inbox membership and keyboard order share the visible row projection.
-describe("Inbox navigation", () => {
-  const now = Date.parse("2026-10-29T12:00:00Z");
-  const old = now - INBOX_ACTIVITY_WINDOW_MS - 1;
-
-  it("keeps old read and empty workspaces in Inbox; only children use recency", () => {
-    const workspace = makeWorkspace("old").entry;
-    const session = {
-      id: "idle",
-      serverId: "srv",
-      title: "Old",
-      running: false,
-      blocked: false,
-      unread: false,
-      lastActivityAt: old,
-    };
-    expect(workspaceSection(workspace)).toBe("inbox");
-    expect(sessionIsVisible(session, now)).toBe(false);
-    expect(
-      sessionIsVisible({ ...session, lastActivityAt: now - INBOX_ACTIVITY_WINDOW_MS }, now),
-    ).toBe(true);
-    expect(sessionIsVisible({ ...session, unread: true }, now)).toBe(true);
-    expect(sessionIsVisible(session, now, session.id)).toBe(true);
-  });
-
-  it("keeps a workspace in Inbox through running and idle states", () => {
-    const workspace = makeWorkspace("one", "running").entry;
-    expect(workspaceSection(workspace)).toBe("inbox");
-    expect(workspaceSection({ ...workspace, statusBucket: "done" })).toBe("inbox");
-    workspace.snooze = {
-      id: "s",
-      createdAt: new Date(now).toISOString(),
-      nextCheckAt: new Date(now).toISOString(),
-      lastCheck: null,
-      config: { mode: "time", wakeAt: new Date(now).toISOString(), timezone: "UTC" },
-    };
-    expect(workspaceSection(workspace)).toBe("snoozed");
-    expect(workspaceSection({ ...workspace, statusBucket: "done" })).toBe("snoozed");
-  });
-
-  it("keeps same-workspace descendants in their parent track and exposes cross-workspace roots", () => {
-    const parent = navigationAgent("parent", "one");
-    const child = { ...navigationAgent("child", "one", true), parentAgentId: "parent" };
-    const cross = { ...navigationAgent("cross", "two"), parentAgentId: "parent" };
-    const archived = { ...navigationAgent("archived", "one"), archivedAt: new Date(now) };
-    const agents = new Map([parent, child, cross, archived].map((agent) => [agent.id, agent]));
-    const sessions = buildWorkspaceSessions([{ serverId: "srv", agents }]);
-    expect(sessions.get("srv:one")?.map((row) => [row.id, row.running])).toEqual([
-      ["parent", true],
-    ]);
-    expect(sessions.get("srv:two")?.map((row) => row.id)).toEqual(["cross"]);
-    child.turn = { phase: "idle", cancellationRequestId: null };
-    child.requiresAttention = true;
-    const finished = buildWorkspaceSessions([{ serverId: "srv", agents }]);
-    expect(finished.get("srv:one")?.map((row) => [row.running, row.unread])).toEqual([
-      [false, false],
-    ]);
-  });
-
-  it("keeps a root permission visible when its descendant is working", () => {
-    const parent = navigationAgent("parent", "one", true);
-    parent.pendingPermissions = [
-      { id: "permission", provider: "codex", name: "shell", kind: "tool", input: {} },
-    ];
-    const child = { ...navigationAgent("child", "one", true), parentAgentId: parent.id };
-    const agents = new Map([parent, child].map((agent) => [agent.id, agent]));
-    const rows = buildWorkspaceSessions([{ serverId: "srv", agents }]).get("srv:one")!;
-    expect(rows.map((row) => [row.id, row.running, row.blocked])).toEqual([
-      ["parent", false, true],
-    ]);
-  });
-
-  it("does not move running rows for streaming activity", () => {
-    const agent = navigationAgent("running", "one", true);
-    const sources = [{ serverId: "srv", agents: new Map([[agent.id, agent]]) }];
-    const before = buildSessionActivity(sources);
-    agent.lastActivityAt = new Date(now + 10_000);
-    expect(buildSessionActivity(sources)).toEqual(before);
-  });
-
-  it("uses the latest session activity while retaining unread from a different session in the workspace", () => {
-    const activity = buildSessionActivity([
-      {
-        serverId: "srv",
-        agents: new Map([
-          [
-            "older",
-            {
-              id: "older",
-              workspaceId: "one",
-              lastActivityAt: new Date(old),
-              requiresAttention: true,
-            },
-          ],
-          [
-            "newer",
-            {
-              id: "newer",
-              workspaceId: "one",
-              lastActivityAt: new Date(now - 100),
-              requiresAttention: false,
-            },
-          ],
-          [
-            "archived",
-            {
-              id: "archived",
-              workspaceId: "two",
-              lastActivityAt: new Date(now),
-              archivedAt: new Date(now),
-            },
-          ],
-        ]),
-      },
-    ]);
-    expect(activity.get("srv:one")).toEqual({ lastActivityAt: now - 100, unread: true });
-    expect(activity.has("srv:two")).toBe(false);
-  });
-
-  it("retains read children during a visit and resets on project changes", () => {
-    const held = new Set(["srv:old-unread"]);
-    expect(retainSessionKeys(held, new Set())).toBe(held);
-    expect([...retainSessionKeys(held, new Set(["srv:new"]))]).toEqual([
-      "srv:old-unread",
-      "srv:new",
-    ]);
-    const before = useSidebarNavigationStore.getState().inboxVisit;
-    useSidebarNavigationStore.getState().selectProject("another-project");
-    expect(useSidebarNavigationStore.getState().inboxVisit).toBe(before + 1);
-    useSidebarNavigationStore.getState().selectProject(null);
-    expect(useSidebarNavigationStore.getState().inboxVisit).toBe(before + 2);
-  });
-
-  it("keeps pinned Inbox workspaces in activity order and gives shortcuts the same order", () => {
-    const input = projectionInput();
-    const rows = sortBySessionActivity(
-      [...input.workspaceEntriesByKey.values()],
-      new Map([
-        ["srv:pinned", { lastActivityAt: old, unread: true }],
-        ["srv:unpinned", { lastActivityAt: now, unread: false }],
-      ]),
-    );
-    const projection = buildSidebarProjection({ ...input, flatWorkspaces: rows });
-    expect(rows.map((row) => row.workspaceId)).toEqual(["unpinned", "pinned"]);
-    expect(projection.pinnedGroups.pinnedChats).toEqual([]);
-    expect(projection.shortcutModel.shortcutTargets.map((target) => target.workspaceId)).toEqual([
-      "unpinned",
-      "pinned",
-    ]);
-  });
-});
-
-describe("project rail capacity", () => {
-  it("reserves Add project and More without creating a scrolling rail", () => {
-    expect(visibleRailProjectCount(0, 5)).toBe(0);
-    expect(visibleRailProjectCount(80, 5)).toBe(0);
-    expect(visibleRailProjectCount(124, 5)).toBe(1);
-    expect(visibleRailProjectCount(168, 3)).toBe(3);
-    expect(visibleRailProjectCount(167, 3)).toBe(1);
-    expect(visibleRailProjectCount(480, 0)).toBe(0);
-  });
-});
-
-describe("project workspace grouping", () => {
-  it("puts main-folder workspaces first and keeps the shortcut order aligned", () => {
-    const worktreeNew = makeWorkspace("worktree-new").entry;
-    const mainNew = {
-      ...makeWorkspace("main-new").entry,
-      workspaceKind: "local_checkout" as const,
-    };
-    const worktreeOld = makeWorkspace("worktree-old").entry;
-    const mainOld = { ...makeWorkspace("main-old").entry, workspaceKind: "checkout" as const };
-    const rows = groupMainFolderWorkspaces([worktreeNew, mainNew, worktreeOld, mainOld]);
-    expect(rows.map((row) => row.workspaceId)).toEqual([
-      "main-new",
-      "main-old",
-      "worktree-new",
-      "worktree-old",
-    ]);
-    const projection = buildSidebarProjection({
-      ...projectionInput(),
-      pinnedKeys: { pinnedWorkspaceKeys: [], pinnedAtByKey: {} },
-      projects: [makeProject(rows)],
+      expect(projection.shortcutModel.shortcutTargets).toEqual([
+        { serverId: "srv", workspaceId: "pinned" },
+      ]);
     });
-    expect(projection.shortcutModel.shortcutTargets.map((target) => target.workspaceId)).toEqual([
-      "main-new",
-      "main-old",
-      "worktree-new",
-      "worktree-old",
-    ]);
+  }
+
+  describe("ungrouped", () => {
+    function ungroupedInput(workspaceSort: SidebarSort) {
+      const pinned = makeWorkspace("pinned", "running");
+      const old = makeWorkspace("old", "done");
+      const recent = makeWorkspace("recent", "done");
+      old.entry.name = "alpha";
+      recent.entry.name = "zulu";
+      old.entry.createdAt = new Date("2026-01-01T00:00:00Z");
+      old.entry.statusEnteredAt = new Date("2026-03-02T00:00:00Z");
+      recent.entry.createdAt = new Date("2026-02-01T00:00:00Z");
+      recent.entry.statusEnteredAt = new Date("2026-03-01T00:00:00Z");
+      return {
+        ...projectionInput({ groupMode: "none", workspaceSort }),
+        projects: [makeProject([pinned.placement, old.placement, recent.placement])],
+        pinnedKeys: {
+          pinnedWorkspaceKeys: [pinned.placement.workspaceKey],
+          pinnedAtByKey: { [pinned.placement.workspaceKey]: "2026-07-12T12:00:00.000Z" },
+        },
+        workspaceEntriesByKey: new Map(
+          [pinned, old, recent].map(({ entry }) => [entry.workspaceKey, entry]),
+        ),
+      };
+    }
+
+    it("is one headerless list of the unpinned workspaces, with pinned chats above it", () => {
+      const projection = buildSidebarProjection(ungroupedInput("created"));
+
+      expect(projection.workspaceGroups).toHaveLength(1);
+      expect(projection.workspaceGroups[0]?.leading).toBeNull();
+      expect(rowIds(projection.workspaceGroups[0]?.rows)).toEqual(["recent", "old"]);
+      expect(rowIds(projection.pinnedGroups.pinnedChats)).toEqual(["pinned"]);
+      expect(projection.shortcutModel.shortcutTargets).toEqual([
+        { serverId: "srv", workspaceId: "pinned" },
+        { serverId: "srv", workspaceId: "recent" },
+        { serverId: "srv", workspaceId: "old" },
+      ]);
+    });
+
+    it("orders the list by the stored sort", () => {
+      const byStatusChange = buildSidebarProjection(ungroupedInput("statusChange"));
+
+      expect(rowIds(byStatusChange.workspaceGroups[0]?.rows)).toEqual(["old", "recent"]);
+    });
+
+    it("orders the flat list by status without group headers when sort is status", () => {
+      const pinned = makeWorkspace("pinned", "running");
+      const doneRecent = makeWorkspace("done-recent", "done");
+      doneRecent.entry.statusEnteredAt = new Date("2026-03-05T00:00:00Z");
+      const ready = makeWorkspace("ready", "attention");
+      ready.entry.statusEnteredAt = new Date("2026-03-01T00:00:00Z");
+      const running = makeWorkspace("running", "running");
+      running.entry.statusEnteredAt = new Date("2026-03-02T00:00:00Z");
+
+      const entries = new Map<string, SidebarWorkspaceEntry>();
+      for (const { entry } of [pinned, doneRecent, ready, running]) {
+        entries.set(entry.workspaceKey, entry);
+      }
+      const projection = buildSidebarProjection({
+        ...projectionInput({ groupMode: "none", workspaceSort: "status" }),
+        projects: [
+          makeProject([pinned.placement, doneRecent.placement, ready.placement, running.placement]),
+        ],
+        pinnedKeys: {
+          pinnedWorkspaceKeys: [pinned.placement.workspaceKey],
+          pinnedAtByKey: { [pinned.placement.workspaceKey]: "2026-07-12T12:00:00.000Z" },
+        },
+        workspaceEntriesByKey: entries,
+      });
+
+      expect(projection.workspaceGroups).toHaveLength(1);
+      expect(projection.workspaceGroups[0]?.leading).toBeNull();
+      expect(rowIds(projection.workspaceGroups[0]?.rows)).toEqual([
+        "ready",
+        "running",
+        "done-recent",
+      ]);
+      expect(rowIds(projection.pinnedGroups.pinnedChats)).toEqual(["pinned"]);
+      expect(projection.shortcutModel.shortcutTargets).toEqual([
+        { serverId: "srv", workspaceId: "pinned" },
+        { serverId: "srv", workspaceId: "ready" },
+        { serverId: "srv", workspaceId: "running" },
+        { serverId: "srv", workspaceId: "done-recent" },
+      ]);
+    });
+
+    it("orders by name when a host cannot supply the sort times", () => {
+      const projection = buildSidebarProjection({
+        ...ungroupedInput("created"),
+        workspaceSortSupported: false,
+      });
+
+      expect(rowIds(projection.workspaceGroups[0]?.rows)).toEqual(["old", "recent"]);
+    });
+
+    it("reads a stored sort this grouping does not offer as Created", () => {
+      const projection = buildSidebarProjection(ungroupedInput("manual"));
+
+      expect(rowIds(projection.workspaceGroups[0]?.rows)).toEqual(["recent", "old"]);
+    });
   });
 
-  it("keeps empty and single-kind lists unchanged", () => {
-    const worktree = makeWorkspace("worktree").entry;
-    const main = { ...makeWorkspace("main").entry, workspaceKind: "local_checkout" as const };
-    expect(groupMainFolderWorkspaces([])).toEqual([]);
-    expect(groupMainFolderWorkspaces([worktree])).toEqual([worktree]);
-    expect(groupMainFolderWorkspaces([main])).toEqual([main]);
+  describe("structural vs entry-dependent projection split", () => {
+    it("computes structural pinnedGroups and projectIconTargets independently from workspace entries", () => {
+      const input = projectionInput({ groupMode: "project" });
+      const structural = buildSidebarStructuralProjection({
+        projects: input.projects,
+        pinnedKeys: input.pinnedKeys,
+        pinnedWorkspaceOrder: input.pinnedWorkspaceOrder,
+      });
+
+      const groupsFirst = buildSidebarWorkspaceGroups({
+        groupMode: "project",
+        pinnedKeys: input.pinnedKeys,
+        workspaceEntriesByKey: input.workspaceEntriesByKey,
+        projectNamesByViewKey: input.projectNamesByViewKey,
+        workspaceSort: input.workspaceSort,
+        workspaceSortSupported: input.workspaceSortSupported,
+        t: input.t,
+      });
+      const groupsSecond = buildSidebarWorkspaceGroups({
+        groupMode: "project",
+        pinnedKeys: input.pinnedKeys,
+        workspaceEntriesByKey: new Map(),
+        projectNamesByViewKey: input.projectNamesByViewKey,
+        workspaceSort: input.workspaceSort,
+        workspaceSortSupported: input.workspaceSortSupported,
+        t: input.t,
+      });
+
+      expect(groupsFirst).toBe(groupsSecond);
+      expect(groupsFirst).toEqual([]);
+
+      const shortcuts = buildSidebarShortcutModel({
+        groupMode: "project",
+        pinnedGroups: structural.pinnedGroups,
+        workspaceGroups: groupsFirst,
+        pinnedCollapsed: input.pinnedCollapsed,
+        workspacesCollapsed: input.workspacesCollapsed,
+        collapsedProjectKeys: input.collapsedProjectKeys,
+        collapsedWorkspaceGroupKeys: input.collapsedWorkspaceGroupKeys,
+      });
+      expect(shortcuts.shortcutTargets).toEqual([
+        { serverId: "srv", workspaceId: "pinned" },
+        { serverId: "srv", workspaceId: "unpinned" },
+      ]);
+      expect(structural.projectIconTargets).toHaveLength(1);
+      expect(structural.projectIconTargets[0]?.projectViewKey).toBe("project");
+    });
   });
 });
-
-function navigationAgent(id: string, workspaceId: string, running = false): NavigationAgent {
-  const date = new Date("2026-10-29T10:00:00Z");
-  return {
-    id,
-    workspaceId,
-    title: id,
-    parentAgentId: null,
-    pendingPermissions: [],
-    requiresAttention: false,
-    turn: running
-      ? { phase: "open", turnId: id, startedAt: date, cancellationRequestId: null }
-      : { phase: "idle", cancellationRequestId: null },
-    lastActivityAt: date,
-    createdAt: date,
-    lastUserMessageAt: date,
-  };
-}

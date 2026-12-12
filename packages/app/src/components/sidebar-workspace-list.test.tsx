@@ -464,7 +464,7 @@ describe("sidebar group visibility", () => {
   it.each([0, 20, 21])("limits %i Done rows to twenty", (count) => {
     const items = entries(Array(count).fill("done"));
     const { result } = renderHook(() =>
-      useLimitedSidebarGroup({ items, selection: null, expanded: false, policy }),
+      useLimitedSidebarGroup({ items, selection: null, expanded: false, collapsed: false, policy }),
     );
     expect(result.current.visibleItems).toEqual(items.slice(0, 20));
     expect(result.current.canToggle).toBe(count > 20);
@@ -475,7 +475,13 @@ describe("sidebar group visibility", () => {
     (status) => {
       const items = entries([...Array(24).fill("done"), status]);
       const { result } = renderHook(() =>
-        useLimitedSidebarGroup({ items, selection: null, expanded: false, policy }),
+        useLimitedSidebarGroup({
+          items,
+          selection: null,
+          expanded: false,
+          collapsed: false,
+          policy,
+        }),
       );
       expect(names(result.current.visibleItems)).toEqual([...names(items.slice(0, 20)), "row-25"]);
       expect(result.current.visibleItems[20]).toBe(items[24]);
@@ -492,6 +498,7 @@ describe("sidebar group visibility", () => {
           items,
           selection: null,
           expanded: false,
+          collapsed: false,
           policy: createWorkspaceVisibilityPolicy(entriesByKey),
         }),
       );
@@ -517,7 +524,7 @@ describe("sidebar group visibility", () => {
       "failed",
     ]);
     const { result } = renderHook(() =>
-      useLimitedSidebarGroup({ items, selection: null, expanded: false, policy }),
+      useLimitedSidebarGroup({ items, selection: null, expanded: false, collapsed: false, policy }),
     );
     expect(result.current.visibleItems).toEqual(items);
     expect(result.current.canToggle).toBe(false);
@@ -534,7 +541,13 @@ describe("sidebar group visibility", () => {
     ]);
     const { result, rerender } = renderHook(
       ({ rows, expanded }) =>
-        useLimitedSidebarGroup({ items: rows, selection: null, expanded, policy }),
+        useLimitedSidebarGroup({
+          items: rows,
+          selection: null,
+          expanded,
+          collapsed: false,
+          policy,
+        }),
       { initialProps: { rows: items, expanded: false } },
     );
     expect(names(result.current.visibleItems)).toEqual([
@@ -565,12 +578,12 @@ describe("sidebar group visibility", () => {
     // drive that remount.
     const items = entries([...Array(20).fill("done"), "running", "done", "failed", "done"]);
     const first = renderHook(() =>
-      useLimitedSidebarGroup({ items, selection: null, expanded: true, policy }),
+      useLimitedSidebarGroup({ items, selection: null, expanded: true, collapsed: false, policy }),
     );
     expect(first.result.current.visibleItems).toEqual(items);
     first.unmount();
     const remounted = renderHook(() =>
-      useLimitedSidebarGroup({ items, selection: null, expanded: true, policy }),
+      useLimitedSidebarGroup({ items, selection: null, expanded: true, collapsed: false, policy }),
     );
     expect(remounted.result.current.visibleItems).toEqual(items);
   });
@@ -599,6 +612,7 @@ describe("sidebar group visibility", () => {
           items: [...items.slice(0, 24), last],
           selection: null,
           expanded: false,
+          collapsed: false,
           policy,
         }),
       { initialProps: { last: items[24] } },
@@ -639,7 +653,8 @@ describe("sidebar group visibility", () => {
   it("preserves the twenty-row pinned policy regardless of status", () => {
     const items = entries(Array(21).fill("running"));
     const { result, rerender } = renderHook(
-      ({ expanded }) => useLimitedSidebarGroup({ items, selection: null, expanded }),
+      ({ expanded }) =>
+        useLimitedSidebarGroup({ items, selection: null, expanded, collapsed: false }),
       { initialProps: { expanded: false } },
     );
     expect(result.current.visibleItems).toEqual(items.slice(0, 20));

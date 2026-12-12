@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SidebarStateBucket } from "@/hooks/sidebar-workspaces-view-model";
 import type { ActiveWorkspaceSelection } from "@/stores/last-workspace-selection";
 import {
+  selectCollapsedRow,
   selectSidebarGroupVisibility,
   type SidebarGroupItem,
   type SidebarGroupVisibilityPolicy,
@@ -25,7 +26,6 @@ function rows(statuses: readonly SidebarStateBucket[], rowServerId = serverId): 
 
 const workspacePolicy: SidebarGroupVisibilityPolicy<Item> = {
   kind: "workspaces",
-  isSnoozed: () => false,
   getStatusBucket: (item) => item.statusBucket,
 };
 
@@ -39,6 +39,7 @@ describe("selectSidebarGroupVisibility", () => {
     const result = selectSidebarGroupVisibility({
       items,
       expanded: false,
+      collapsed: false,
       policy: workspacePolicy,
       selection: selectionFor(items[21]!),
     });
@@ -56,6 +57,7 @@ describe("selectSidebarGroupVisibility", () => {
       const result = selectSidebarGroupVisibility({
         items,
         expanded: false,
+        collapsed: false,
         policy: workspacePolicy,
         selection: selectionFor(items[selectedIndex]!),
       });
@@ -71,6 +73,7 @@ describe("selectSidebarGroupVisibility", () => {
     const result = selectSidebarGroupVisibility({
       items,
       expanded: false,
+      collapsed: false,
       policy: workspacePolicy,
       selection: selectionFor(items[20]!),
     });
@@ -85,6 +88,7 @@ describe("selectSidebarGroupVisibility", () => {
     const result = selectSidebarGroupVisibility({
       items,
       expanded: true,
+      collapsed: false,
       policy: workspacePolicy,
       selection: selectionFor(items[21]!),
     });
@@ -99,7 +103,8 @@ describe("selectSidebarGroupVisibility", () => {
     const result = selectSidebarGroupVisibility({
       items,
       expanded: false,
-      policy: { kind: "pinned", isSnoozed: () => false },
+      collapsed: false,
+      policy: { kind: "pinned" },
       selection: selectionFor(items[21]!),
     });
 
@@ -113,6 +118,7 @@ describe("selectSidebarGroupVisibility", () => {
     const result = selectSidebarGroupVisibility({
       items,
       expanded: false,
+      collapsed: false,
       policy: workspacePolicy,
       selection: null,
     });
@@ -127,6 +133,7 @@ describe("selectSidebarGroupVisibility", () => {
     const result = selectSidebarGroupVisibility({
       items,
       expanded: false,
+      collapsed: false,
       policy: workspacePolicy,
       selection: { serverId: serverId, workspaceId: items[21]!.workspaceId },
     });
@@ -134,5 +141,57 @@ describe("selectSidebarGroupVisibility", () => {
     expect(result.leadingItem).toBeNull();
     expect(result.visibleItems).toEqual(items.slice(0, 20));
     expect(result.canToggle).toBe(true);
+  });
+
+  it("folds a collapsed group to the open workspace's row, wherever it sits", () => {
+    const items = rows(Array(22).fill("done"));
+
+    for (const selectedIndex of [0, 8]) {
+      const result = selectSidebarGroupVisibility({
+        items,
+        expanded: true,
+        collapsed: true,
+        policy: workspacePolicy,
+        selection: selectionFor(items[selectedIndex]!),
+      });
+
+      expect(result).toEqual({
+        leadingItem: items[selectedIndex],
+        visibleItems: [],
+        canToggle: false,
+        hiddenCount: 0,
+      });
+    }
+  });
+
+  it("folds a collapsed group to nothing when the open workspace is elsewhere", () => {
+    const items = rows(Array(3).fill("running"));
+    const result = selectSidebarGroupVisibility({
+      items,
+      expanded: false,
+      collapsed: true,
+      policy: { kind: "pinned" },
+      selection: { serverId, workspaceId: "somewhere-else" },
+    });
+
+    expect(result).toEqual({
+      leadingItem: null,
+      visibleItems: [],
+      canToggle: false,
+      hiddenCount: 0,
+    });
+  });
+});
+
+describe("selectCollapsedRow", () => {
+  it("is the open workspace when the container holds it", () => {
+    const items = rows(["running", "done"]);
+    expect(selectCollapsedRow(items, selectionFor(items[1]!))).toBe(items[1]);
+  });
+
+  it("is nothing without an open workspace, or when the open one is on another host", () => {
+    const items = rows(["running"], "host-b");
+    expect(selectCollapsedRow(items, null)).toBeNull();
+    expect(selectCollapsedRow(items, { serverId, workspaceId: items[0]!.workspaceId })).toBeNull();
   });
 });

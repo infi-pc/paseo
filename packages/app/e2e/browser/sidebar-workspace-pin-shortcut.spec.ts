@@ -1,17 +1,18 @@
 import { test, expect, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
+import { parseWsJsonFrame } from "../support/helpers/ws-frames";
 import {
   expectNewWorkspaceProjectSelected,
   openNewWorkspaceComposer,
 } from "../support/helpers/new-workspace";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
-import { selectSidebarProject } from "../support/helpers/sidebar";
+import { selectSidebarStatusGrouping } from "../support/helpers/sidebar";
 
 // The pin shortcut used to be registered by the sidebar row itself, so it silently did nothing
-// whenever the row was unmounted — a collapsed project section being the common case. It now
-// lives in a single always-mounted handler keyed on the active route selection.
+// whenever the row was unmounted. It now lives in a single always-mounted handler keyed on the
+// active route selection, so it works under any folded header.
 const PIN_SHORTCUT = "ControlOrMeta+Shift+P";
 
 function workspaceRow(page: Page, workspaceId: string) {
@@ -32,7 +33,7 @@ async function openWorkspace(page: Page, workspaceId: string) {
 
 // The project key is host-scoped and not exposed by the seed helper, so the header is addressed by
 // its display name, scoped to project rows so a workspace row can never match. Pressing the header
-// toggles the section, which unmounts every workspace row under it.
+// folds the section down to the open workspace's row.
 async function collapseProjectSection(page: Page, project: SeededWorkspace): Promise<void> {
   const header = page
     .locator('[data-testid^="sidebar-project-row-"]')
@@ -40,22 +41,42 @@ async function collapseProjectSection(page: Page, project: SeededWorkspace): Pro
   await expect(header).toHaveCount(1, { timeout: 30_000 });
 
   await header.click();
-  await expect(workspaceRow(page, project.workspaceId)).toHaveCount(0, { timeout: 10_000 });
+  await expect(header).toHaveAttribute("aria-expanded", "false", { timeout: 10_000 });
+  // The open workspace's row stays under the folded header; nothing else does.
+  await expect(workspaceRow(page, project.workspaceId)).toHaveCount(1);
+}
+
+async function switchToStatusGrouping(page: Page): Promise<void> {
+  await selectSidebarStatusGrouping(page);
+  await expect(page.getByTestId("sidebar-status-list-scroll")).toBeVisible({ timeout: 10_000 });
+}
+
+// Status mode buckets workspaces by state rather than project, so the group holding this workspace
+// is discovered from the rows container it sits in rather than assumed.
+async function collapseStatusGroupContaining(page: Page, workspaceId: string): Promise<void> {
+  const rows = page
+    .locator('[data-testid^="sidebar-status-group-rows-"]')
+    .filter({ has: workspaceRow(page, workspaceId) });
+  await expect(rows).toHaveCount(1, { timeout: 30_000 });
+
+  const rowsTestId = await rows.getAttribute("data-testid");
+  const bucket = rowsTestId?.replace("sidebar-status-group-rows-", "");
+  expect(bucket).toBeTruthy();
+
+  const header = page.getByTestId(`sidebar-status-group-${bucket}`);
+  await header.click();
+  await expect(header).toHaveAttribute("aria-expanded", "false", { timeout: 10_000 });
+  await expect(workspaceRow(page, workspaceId)).toHaveCount(1);
 }
 
 function readSessionMessage(
   message: string | Buffer,
 ): { type?: unknown; requestId?: unknown } | null {
-  const raw = typeof message === "string" ? message : message.toString("utf8");
-  try {
-    const envelope = JSON.parse(raw) as { type?: unknown; message?: unknown };
-    if (envelope.type !== "session" || typeof envelope.message !== "object") {
-      return null;
-    }
-    return envelope.message as { type?: unknown; requestId?: unknown };
-  } catch {
+  const envelope = parseWsJsonFrame<{ type?: unknown; message?: unknown }>(message);
+  if (!envelope || envelope.type !== "session" || typeof envelope.message !== "object") {
     return null;
   }
+  return envelope.message as { type?: unknown; requestId?: unknown };
 }
 
 const PIN_REJECTION_MESSAGE = "Pin rejected by test.";
@@ -136,7 +157,7 @@ test.describe("Pin workspace shortcut", () => {
     try {
       const gate = await installPinRpcGate(page);
 
-      await gotoAppShell(page, workspace);
+      await gotoAppShell(page);
       await openWorkspace(page, workspace.workspaceId);
 
       await test.step("sends one RPC for each pin transition", async () => {
@@ -155,10 +176,9 @@ test.describe("Pin workspace shortcut", () => {
         await expect(pinnedSection(page)).toBeVisible({ timeout: 10_000 });
         expect(gate.sentCount()).toBe(3);
 
-        await page.getByTestId("sidebar-pinned-section-header").click();
-        await expect(workspaceRow(page, workspace.workspaceId)).toHaveCount(0, {
-          timeout: 10_000,
-        });
+        const header = page.getByTestId("sidebar-pinned-section-header");
+        await header.click();
+        await expect(header).toHaveAttribute("aria-expanded", "false", { timeout: 10_000 });
 
         await page.keyboard.press(PIN_SHORTCUT);
         await expect(pinnedSection(page)).toHaveCount(0, { timeout: 10_000 });
@@ -183,7 +203,7 @@ test.describe("Pin workspace shortcut", () => {
     const workspace = await seedWorkspace({ repoPrefix: "pin-shortcut-collapsed-" });
 
     try {
-      await gotoAppShell(page, workspace);
+      await gotoAppShell(page);
       await openWorkspace(page, workspace.workspaceId);
       await collapseProjectSection(page, workspace);
 
@@ -200,52 +220,24 @@ test.describe("Pin workspace shortcut", () => {
     }
   });
 
-  test("unpins the active workspace while the Pinned section is collapsed", async ({ page }) => {
-    const workspace = await seedWorkspace({ repoPrefix: "pin-shortcut-unpin-" });
+  test("pins the active workspace while its status group is collapsed", async ({ page }) => {
+    const workspace = await seedWorkspace({ repoPrefix: "pin-shortcut-status-" });
 
     try {
-      await gotoAppShell(page, workspace);
+      await gotoAppShell(page);
       await openWorkspace(page, workspace.workspaceId);
+      await switchToStatusGrouping(page);
+      await collapseStatusGroupContaining(page, workspace.workspaceId);
 
       await page.keyboard.press(PIN_SHORTCUT);
+
       await expect(pinnedSection(page)).toBeVisible({ timeout: 10_000 });
-
-      await page.getByTestId("sidebar-pinned-section-header").click();
-      await expect(workspaceRow(page, workspace.workspaceId)).toHaveCount(0, { timeout: 10_000 });
-
-      await page.keyboard.press(PIN_SHORTCUT);
-
-      await expect(pinnedSection(page)).toHaveCount(0, { timeout: 10_000 });
-    } finally {
-      await workspace.cleanup();
-    }
-  });
-
-  test("pins the active workspace while a different project is selected", async ({ page }) => {
-    const workspace = await seedWorkspace({ repoPrefix: "pin-shortcut-active-" });
-    const other = await seedWorkspace({ repoPrefix: "pin-shortcut-other-" });
-    try {
-      await gotoAppShell(page, workspace);
-      await openWorkspace(page, workspace.workspaceId);
-      await selectSidebarProject(page, other.projectKey);
-      await page.keyboard.press(PIN_SHORTCUT);
-      await expect
-        .poll(async () => {
-          const result = await workspace.client.fetchWorkspaces();
-          for (const entry of result.entries) {
-            if (entry.id === workspace.workspaceId) return Boolean(entry.pinnedAt);
-          }
-          return false;
-        })
-        .toBe(true);
-      await selectSidebarProject(page, workspace.projectKey);
       await expect(
         pinnedSection(page).getByTestId(
           `sidebar-workspace-row-${getServerId()}:${workspace.workspaceId}`,
         ),
       ).toBeVisible();
     } finally {
-      await other.cleanup();
       await workspace.cleanup();
     }
   });
@@ -258,7 +250,7 @@ test.describe("Pin workspace shortcut", () => {
     try {
       const gate = await installPinRpcGate(page, { rejectFirst: 1 });
 
-      await gotoAppShell(page, workspace);
+      await gotoAppShell(page);
       await openWorkspace(page, workspace.workspaceId);
 
       await page.keyboard.press(PIN_SHORTCUT);

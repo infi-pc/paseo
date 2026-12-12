@@ -1,5 +1,5 @@
-import { z } from "zod";
-import { ChangeBreakdownSchema, type ChangeBreakdown } from "../diff-stat.js";
+import { CHANGE_CATEGORIES, emptyChangeBreakdown } from "../change-breakdown.js";
+import type { ChangeBreakdown } from "../diff-stat.js";
 import type { ParsedDiffFile } from "../messages.js";
 
 // Opcodes 0x40–0x4f are reserved for diff revisions. Plugins own 0x20–0x2f.
@@ -26,6 +26,8 @@ export const DIFF_HIGHLIGHT_STYLES = [
   "meta",
   "heading",
   "link",
+  "diffAddition",
+  "diffDeletion",
 ] as const;
 const CHANGES = ["added", "modified", "deleted", "renamed"] as const;
 const CONTENTS = ["text", "binary"] as const;
@@ -259,6 +261,60 @@ export function encodeDiffFrame(frame: DiffFrame): Uint8Array {
   }
   return writer.finish();
 }
+// Keep extended frames synchronous without loading the full protocol schemas in CLI list commands.
+function isMetadataObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function metadataObject(value: unknown): Record<string, unknown> {
+  if (!isMetadataObject(value)) {
+    throw new InvalidDiffFrameError("Invalid diff metadata");
+  }
+  return value;
+}
+
+function readBreakdown(value: unknown): ChangeBreakdown {
+  const raw = metadataObject(value);
+  const breakdown = emptyChangeBreakdown();
+  for (const key of [...CHANGE_CATEGORIES, "commentsIncluded"] as const) {
+    const { additions, deletions } = metadataObject(raw[key]);
+    if (
+      typeof additions !== "number" ||
+      !Number.isFinite(additions) ||
+      typeof deletions !== "number" ||
+      !Number.isFinite(deletions)
+    ) {
+      throw new InvalidDiffFrameError("Invalid diff line counts");
+    }
+    breakdown[key] = { additions, deletions };
+  }
+  return breakdown;
+}
+
+function readFileMetadata(text: string): NonNullable<DiffEnd["fileMetadata"]> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new InvalidDiffFrameError("Invalid diff metadata JSON");
+  }
+  return Object.fromEntries(
+    Object.entries(metadataObject(parsed)).map(([path, value]) => {
+      const { breakdown, targetContentId } = metadataObject(value);
+      if (targetContentId !== undefined && typeof targetContentId !== "string") {
+        throw new InvalidDiffFrameError("Invalid diff target content ID");
+      }
+      return [
+        path,
+        {
+          ...(breakdown === undefined ? {} : { breakdown: readBreakdown(breakdown) }),
+          ...(targetContentId === undefined ? {} : { targetContentId }),
+        },
+      ];
+    }),
+  );
+}
+
 export function decodeDiffFrame(bytes: Uint8Array): DiffFrame {
   const reader = new Reader(bytes);
   const opcode = reader.byte();
@@ -318,19 +374,7 @@ export function decodeDiffFrame(bytes: Uint8Array): DiffFrame {
       opcode: DiffOpcode.End,
       slot,
       revision,
-      ...(opcode === 0x43
-        ? {
-            fileMetadata: z
-              .record(
-                z.string(),
-                z.object({
-                  breakdown: ChangeBreakdownSchema.optional(),
-                  targetContentId: z.string().optional(),
-                }),
-              )
-              .parse(JSON.parse(reader.str())),
-          }
-        : {}),
+      ...(opcode === 0x43 ? { fileMetadata: readFileMetadata(reader.str()) } : {}),
       diffTooLarge: flags === 1,
       omitted,
       error: code ? { code, message } : null,

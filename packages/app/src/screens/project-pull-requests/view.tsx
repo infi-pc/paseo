@@ -6,7 +6,8 @@ import {
   type GestureResponderEvent,
   type PressableStateCallbackType,
 } from "react-native";
-import { ExternalLink, X } from "lucide-react-native";
+import ExternalLink from "lucide-react-native/icons/external-link";
+import X from "lucide-react-native/icons/x";
 import { router, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";

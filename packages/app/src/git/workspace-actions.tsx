@@ -1,7 +1,7 @@
 import { WorkspaceLinearButton } from "@/linear/workspace-button";
 import { useCallback, useMemo, type ReactNode } from "react";
 import { ActivityIndicator } from "react-native";
-import { FileDiff } from "lucide-react-native";
+import FileDiff from "lucide-react-native/icons/file-diff";
 import { withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { TerminalProfile } from "@getpaseo/protocol/messages";
@@ -17,6 +17,7 @@ import { WorkspacePullRequestButton } from "@/git/workspace-pull-request-button"
 
 interface WorkspaceActionsProps {
   serverId: string;
+  workspaceId: string;
   cwd: string;
   onCreateTerminalWithProfile: (profile: TerminalProfile) => void;
   terminalPending: boolean;
@@ -27,6 +28,7 @@ const CodiffIcon = withUnistyles(FileDiff);
 
 export function WorkspaceActions({
   serverId,
+  workspaceId,
   cwd,
   onCreateTerminalWithProfile,
   terminalPending,
@@ -35,6 +37,7 @@ export function WorkspaceActions({
   const { t } = useTranslation();
   const { gitActions, pullRequestAction, pullRequest, hasPullRequest } = useGitActions({
     serverId,
+    workspaceId,
     cwd,
     icons: GIT_ACTION_ICONS,
   });

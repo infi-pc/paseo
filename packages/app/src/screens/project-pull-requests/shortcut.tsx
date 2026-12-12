@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { Text, View, type GestureResponderEvent } from "react-native";
-import { GitPullRequest } from "lucide-react-native";
+import GitPullRequest from "lucide-react-native/icons/git-pull-request";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";

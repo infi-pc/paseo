@@ -1,25 +1,17 @@
 import { z } from "zod";
 
-export const PRODUCTION_CATEGORIES = [
-  "code",
-  "components",
-  "styles",
-  "ci",
-  "tooling",
-  "otherCode",
-] as const;
-export const CHANGE_CATEGORIES = [
-  ...PRODUCTION_CATEGORIES,
-  "config",
-  "comments",
-  "docs",
-  "tests",
-  "generated",
-  "formatting",
-  "blank",
-  "other",
-] as const;
-export type ChangeCategory = (typeof CHANGE_CATEGORIES)[number];
+import {
+  PRODUCTION_CATEGORIES,
+  CHANGE_CATEGORIES,
+  emptyChangeBreakdown,
+} from "./change-breakdown.js";
+export {
+  PRODUCTION_CATEGORIES,
+  CHANGE_CATEGORIES,
+  emptyChangeBreakdown,
+  type ChangeCategory,
+} from "./change-breakdown.js";
+
 export const LineStatSchema = z.object({ additions: z.number(), deletions: z.number() });
 export type LineStat = z.infer<typeof LineStatSchema>;
 export const ChangeBreakdownSchema = z.object({
@@ -45,27 +37,6 @@ export const DiffStatSchema = LineStatSchema.extend({
   breakdown: ChangeBreakdownSchema.optional(),
 });
 export type DiffStat = z.infer<typeof DiffStatSchema>;
-
-export function emptyChangeBreakdown(): ChangeBreakdown {
-  const zero = () => ({ additions: 0, deletions: 0 });
-  return {
-    code: zero(),
-    components: zero(),
-    styles: zero(),
-    ci: zero(),
-    config: zero(),
-    tooling: zero(),
-    otherCode: zero(),
-    comments: zero(),
-    docs: zero(),
-    tests: zero(),
-    generated: zero(),
-    formatting: zero(),
-    blank: zero(),
-    other: zero(),
-    commentsIncluded: zero(),
-  };
-}
 
 export function productionStat(breakdown: ChangeBreakdown): LineStat {
   return sumLineStats(PRODUCTION_CATEGORIES.map((category) => breakdown[category]));

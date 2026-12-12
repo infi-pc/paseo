@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
-import { GripVertical } from "lucide-react-native";
+import GripVertical from "lucide-react-native/icons/grip-vertical";
 import { StyleSheet } from "react-native-unistyles";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { DraggableList, type DraggableRenderItemInfo } from "@/components/draggable-list";
@@ -9,8 +9,10 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import type { SidebarProjectEntry } from "@/hooks/use-sidebar-workspaces-list";
-import { useSidebarModel } from "../sidebar-model";
-import { useSidebarNavigationStore } from "./store";
+import { useContext } from "react";
+import { SidebarSessionsContext } from "./session-rows";
+import { useSidebarListModel } from "../sidebar-model";
+import { selectSidebarProject } from "./store";
 import { projectNavigationKey, useReorderSidebarProjects } from "./project-order";
 import { ProjectMark, UnreadBadge } from "./project-mark";
 
@@ -24,7 +26,8 @@ export function SidebarProjectsDialog({
   icons: ReadonlyMap<string, string | null>;
 }) {
   const { t } = useTranslation();
-  const { allProjects, navigation } = useSidebarModel();
+  const { allProjects } = useSidebarListModel();
+  const navigation = useContext(SidebarSessionsContext);
   const reorder = useReorderSidebarProjects();
   const header = useMemo(
     () => ({
@@ -81,11 +84,10 @@ function ProjectDialogRow({
 }) {
   const { t } = useTranslation();
   const { item, drag, dragHandleProps } = info;
-  const selectProject = useSidebarNavigationStore((state) => state.selectProject);
   const select = useCallback(() => {
-    selectProject(item.viewKey);
+    selectSidebarProject(item.viewKey);
     onClose();
-  }, [item.viewKey, onClose, selectProject]);
+  }, [item.viewKey, onClose]);
   const selectionState = useMemo(() => ({ selected }), [selected]);
   return (
     <View style={styles.row} testID={`sidebar-all-project-row-${item.viewKey}`}>

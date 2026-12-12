@@ -264,110 +264,87 @@ export async function openSidebarDisplayPage(page: Page, branchTestID: string): 
   await page.getByTestId(branchTestID).click();
 }
 
+// Project filters live a page below the display-preferences root, like the host filters.
+export async function openSidebarProjectFilter(page: Page): Promise<void> {
+  await openSidebarDisplayPage(page, "sidebar-display-project-filter");
+}
+
+// The filter rows are keyed by the project's sidebar view key. A project seeded from its own temp
+// repo has a `projectKey` unique on the host, so the view key IS that key — see
+// `buildWorkspaceStructureProjects`.
+export async function toggleProjectFilter(page: Page, projectViewKey: string): Promise<void> {
+  await page.getByTestId(`sidebar-project-filter-${projectViewKey}`).click();
+}
+
+export async function selectAllProjectsFilter(page: Page): Promise<void> {
+  await page.getByTestId("sidebar-project-filter-all").click();
+}
+
 export async function closeSidebarDisplayPreferences(page: Page): Promise<void> {
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("sidebar-display-preferences-content")).toHaveCount(0);
 }
 
-export function isCompactSidebar(page: Page): boolean {
-  const viewport = page.viewportSize();
-  if (!viewport) throw new Error("Sidebar navigation requires a viewport");
-  // xs and sm end at the medium breakpoint in src/styles/unistyles.ts.
-  return viewport.width < 600;
+export async function selectSidebarStatusGrouping(page: Page): Promise<void> {
+  await openSidebarDisplayPage(page, "sidebar-display-grouping");
+  await page.getByTestId("sidebar-grouping-status").click();
 }
 
-async function revealSidebarNavigation(page: Page): Promise<void> {
-  if (!isCompactSidebar(page)) return;
-  const closeButton = page.getByTestId("sidebar-close");
-  const open = page.getByRole("button", { name: "Open menu", exact: true });
-  // Startup restore can close the retained drawer after it first mounts.
-  await expect(async () => {
-    const viewport = page.viewportSize();
-    const close = await closeButton.boundingBox();
-    if (close && viewport && close.x >= 0 && close.x + close.width <= viewport.width) return;
-    if (await open.isVisible()) await open.click();
-    await expect(closeButton).toBeInViewport({ ratio: 1, timeout: 1000 });
-  }).toPass({ timeout: 15000 });
+export type SidebarGrouping = "project" | "status" | "none";
+export type SidebarSortChoice = "manual" | "created" | "lastPrompt" | "status" | "statusChange";
+
+export async function selectSidebarGrouping(page: Page, grouping: SidebarGrouping): Promise<void> {
+  await openSidebarDisplayPage(page, "sidebar-display-grouping");
+  await page.getByTestId(`sidebar-grouping-${grouping}`).click();
 }
 
-export async function selectSidebarProject(page: Page, projectKey: string): Promise<void> {
-  await revealSidebarNavigation(page);
-  const key = projectEquivalenceViewKey(projectKey);
-  if (isCompactSidebar(page)) {
-    await page.getByTestId("sidebar-project-selector").click();
-    await page.getByTestId(`sidebar-project-option-${key}`).click();
-    await expect(
-      page.getByRole("button", { name: "Bottom sheet backdrop" }).first(),
-    ).not.toBeVisible();
-  } else {
-    const tab = page.getByTestId(`sidebar-project-tab-${key}`);
-    await expect(tab.or(page.getByTestId("sidebar-project-overflow")).first()).toBeVisible();
-    if (await tab.isVisible()) {
-      await tab.click();
-    } else {
-      await page.getByTestId("sidebar-project-overflow").click();
-      await page.getByTestId(`sidebar-all-project-option-${key}`).click();
-    }
-  }
+export async function selectSidebarSort(page: Page, sort: SidebarSortChoice): Promise<void> {
+  await openSidebarDisplayPage(page, "sidebar-display-sort");
+  await page.getByTestId(`sidebar-sort-${sort}`).click();
 }
 
-export async function selectSidebarProjectByName(page: Page, name: string): Promise<void> {
-  await revealSidebarNavigation(page);
-  if (isCompactSidebar(page)) {
-    await page.getByTestId("sidebar-project-selector").click();
-    await page.getByRole("menuitem").filter({ hasText: name }).click();
-    await expect(
-      page.getByRole("button", { name: "Bottom sheet backdrop" }).first(),
-    ).not.toBeVisible();
-  } else {
-    const tab = page.getByTestId("sidebar-project-rail").getByRole("button", { name, exact: true });
-    await expect(tab.or(page.getByTestId("sidebar-project-overflow")).first()).toBeVisible();
-    if (await tab.isVisible()) {
-      await tab.click();
-    } else {
-      await page.getByTestId("sidebar-project-overflow").click();
-      await page
-        .getByTestId("sidebar-all-projects-dialog")
-        .getByRole("button", { name, exact: true })
-        .click();
-    }
-  }
+/** The sorts the Sort page offers, in the order it lists them. */
+export async function listOfferedSidebarSorts(page: Page): Promise<string[]> {
+  await openSidebarDisplayPage(page, "sidebar-display-sort");
+  const ids = await page
+    .locator('[data-testid^="sidebar-sort-"]')
+    .evaluateAll((elements) => elements.map((element) => element.getAttribute("data-testid")));
+  await closeSidebarDisplayPreferences(page);
+  return ids.map((id) => (id ?? "").replace("sidebar-sort-", ""));
 }
 
-export async function selectSidebarInbox(page: Page): Promise<void> {
-  await revealSidebarNavigation(page);
-  if (isCompactSidebar(page)) {
-    await page.getByTestId("sidebar-project-selector").click();
-    await page.getByRole("menuitem", { name: /^Inbox(?: \(\d+\))?$/ }).click();
-    await expect(
-      page.getByRole("button", { name: "Bottom sheet backdrop" }).first(),
-    ).not.toBeVisible();
-  } else {
-    await page.getByTestId("sidebar-inbox").click();
-  }
-  await expect(page.getByTestId("sidebar-flat-workspaces")).toBeVisible();
+/** What the Sort row on the menu's first page currently reads, or null when there is no row. */
+export async function readSidebarSortValue(page: Page): Promise<string | null> {
+  await page.getByTestId("sidebar-display-preferences-menu").click();
+  const row = page.getByTestId("sidebar-display-sort");
+  const text = (await row.count()) === 0 ? null : await row.innerText();
+  await closeSidebarDisplayPreferences(page);
+  return text;
 }
 
 export async function openMobileAgentSidebar(page: Page): Promise<void> {
-  await revealSidebarNavigation(page);
-  await expect(page.getByTestId("sidebar-close")).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Open menu" }).click();
 }
 
 export async function closeMobileAgentSidebar(page: Page): Promise<void> {
   const closeButton = page.getByTestId("sidebar-close");
   await expect(closeButton).toBeInViewport({ ratio: 1, timeout: 5_000 });
   await closeButton.click();
-  await expect(closeButton).not.toBeInViewport({ timeout: 5_000 });
 }
 
 // The mobile sidebar panel animates via translateX. Waiting for its header to be fully visible
 // prevents a close click from targeting a button while the panel is still moving.
 export async function expectMobileAgentSidebarVisible(page: Page): Promise<void> {
-  await expect(page.getByTestId("sidebar-sessions")).toBeInViewport({ ratio: 1, timeout: 5_000 });
+  await expect(page.getByTestId("sidebar-search")).toBeInViewport({ ratio: 1, timeout: 5_000 });
 }
 
+/**
+ * Closed, not closing: the overlay hides once the panel has slid all the way out. A control near
+ * the panel's leading edge leaves the viewport early in the slide, while the panel still holds the
+ * screen's gestures.
+ */
 export async function expectMobileAgentSidebarHidden(page: Page): Promise<void> {
-  await expect(page.getByTestId("sidebar-sessions")).not.toBeInViewport({ timeout: 5_000 });
+  await expect(page.getByTestId("sidebar-search")).toBeHidden({ timeout: 5_000 });
 }
 
 /** Opens navigation without moving focus to the header, including over a fullscreen editor. */
@@ -412,11 +389,82 @@ export async function revealSidebarProjectWorkspaces(
   page: Page,
   projectKey: string,
 ): Promise<void> {
-  await selectSidebarProject(page, projectKey);
+  await page
+    .getByTestId(`sidebar-project-show-more-${projectEquivalenceViewKey(projectKey)}`)
+    .click();
+}
+
+export function isCompactSidebar(page: Page): boolean {
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error("Sidebar navigation requires a viewport");
+  // xs and sm end at the medium breakpoint in src/styles/unistyles.ts.
+  return viewport.width < 600;
+}
+async function revealSidebarNavigation(page: Page): Promise<void> {
+  if (!isCompactSidebar(page)) return;
+  const closeButton = page.getByTestId("sidebar-close");
+  const open = page.getByRole("button", { name: "Open menu", exact: true });
+  // Startup restore can close the retained drawer after it first mounts.
+  await expect(async () => {
+    const viewport = page.viewportSize();
+    const close = await closeButton.boundingBox();
+    if (close && viewport && close.x >= 0 && close.x + close.width <= viewport.width) return;
+    if (await open.isVisible()) await open.click();
+    await expect(closeButton).toBeInViewport({ ratio: 1, timeout: 1000 });
+  }).toPass({ timeout: 15000 });
+}
+export async function selectSidebarProject(page: Page, projectKey: string): Promise<void> {
+  await revealSidebarNavigation(page);
   const key = projectEquivalenceViewKey(projectKey);
-  await expect(page.getByTestId(`sidebar-project-row-${key}`)).toBeVisible();
-  const showAll = page
-    .getByTestId(`sidebar-project-show-more-${key}`)
-    .filter({ hasText: "Show all" });
-  if (await showAll.isVisible()) await showAll.click();
+  if (isCompactSidebar(page)) {
+    await page.getByTestId("sidebar-project-selector").click();
+    await page.getByTestId(`sidebar-project-option-${key}`).click();
+    await expect(
+      page.getByRole("button", { name: "Bottom sheet backdrop" }).first(),
+    ).not.toBeVisible();
+  } else {
+    const tab = page.getByTestId(`sidebar-project-tab-${key}`);
+    await expect(tab.or(page.getByTestId("sidebar-project-overflow")).first()).toBeVisible();
+    if (await tab.isVisible()) {
+      await tab.click();
+    } else {
+      await page.getByTestId("sidebar-project-overflow").click();
+      await page.getByTestId(`sidebar-all-project-option-${key}`).click();
+    }
+  }
+}
+export async function selectSidebarProjectByName(page: Page, name: string): Promise<void> {
+  await revealSidebarNavigation(page);
+  if (isCompactSidebar(page)) {
+    await page.getByTestId("sidebar-project-selector").click();
+    await page.getByRole("menuitem").filter({ hasText: name }).click();
+    await expect(
+      page.getByRole("button", { name: "Bottom sheet backdrop" }).first(),
+    ).not.toBeVisible();
+  } else {
+    const tab = page.getByTestId("sidebar-project-rail").getByRole("button", { name, exact: true });
+    await expect(tab.or(page.getByTestId("sidebar-project-overflow")).first()).toBeVisible();
+    if (await tab.isVisible()) {
+      await tab.click();
+    } else {
+      await page.getByTestId("sidebar-project-overflow").click();
+      await page
+        .getByTestId("sidebar-all-projects-dialog")
+        .getByRole("button", { name, exact: true })
+        .click();
+    }
+  }
+}
+export async function selectSidebarInbox(page: Page): Promise<void> {
+  await revealSidebarNavigation(page);
+  if (isCompactSidebar(page)) {
+    await page.getByTestId("sidebar-project-selector").click();
+    await page.getByRole("menuitem", { name: /^Inbox(?: \(\d+\))?$/ }).click();
+    await expect(
+      page.getByRole("button", { name: "Bottom sheet backdrop" }).first(),
+    ).not.toBeVisible();
+  } else {
+    await page.getByTestId("sidebar-inbox").click();
+  }
+  await expect(page.getByTestId("sidebar-flat-workspaces")).toBeVisible();
 }

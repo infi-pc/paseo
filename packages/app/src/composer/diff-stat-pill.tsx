@@ -3,7 +3,7 @@ import { memo, useCallback, useMemo, useState, type ReactElement } from "react";
 import { Pressable } from "react-native";
 import { useTranslation } from "react-i18next";
 import { ChangeStats } from "@/components/change-stats";
-import { composerPillStyles } from "@/composer/pill-styles";
+import { pillStyles as composerPillStyles } from "@/components/ui/pill";
 import { useVisibleWorkspaceDiffStat } from "@/composer/workspace-diff-stat";
 
 interface ComposerDiffStatPillProps {

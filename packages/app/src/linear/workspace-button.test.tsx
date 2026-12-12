@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LinearIssue } from "@getpaseo/protocol/linear";
 import { i18n } from "@/i18n/i18next";
+import { ActionRegistryProvider, createActionRegistry, createActionScopeStore } from "@/actions";
 import { WorkspaceLinearButton } from "./workspace-button";
 
 const mocks = vi.hoisted(() => ({
@@ -49,9 +50,13 @@ function mount() {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   clients.push(client);
+  const scopes = createActionScopeStore();
+  const actions = createActionRegistry({ scopes });
   return render(
     <QueryClientProvider client={client}>
-      <WorkspaceLinearButton {...target} />
+      <ActionRegistryProvider actions={actions} scopes={scopes}>
+        <WorkspaceLinearButton {...target} />
+      </ActionRegistryProvider>
     </QueryClientProvider>,
   );
 }

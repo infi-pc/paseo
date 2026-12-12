@@ -262,6 +262,10 @@ test("PR routing declares stable behavior ownership", () => {
     ],
     app: ["packages/app/**", "packages/expo-two-way-audio/**"],
     sdk: [
+      "packages/workflows/**",
+      "packages/editable-core/**",
+      "packages/editable-cli/**",
+      "skills/paseo-plugin/**",
       "packages/plugin/**",
       "plugin-examples/**",
       "public-docs/plugins/**",
@@ -389,12 +393,16 @@ test("browser and desktop tests have exclusive, directory-owned suites", () => {
   ]);
 });
 
-test("packaging runs on main without allocating pull-request runners", () => {
+test("packaging runs on main and limits Nix PR builds to packaging inputs", () => {
   for (const workflowPath of [dockerWorkflowPath, nixWorkflowPath]) {
     const source = readFileSync(workflowPath, "utf8");
     const trigger = source.split("jobs:", 1)[0];
     assert.match(trigger, /push:\s*\n\s+branches: \[main\]/);
-    assert.doesNotMatch(trigger, /pull_request/);
+    if (workflowPath === dockerWorkflowPath) assert.doesNotMatch(trigger, /pull_request/);
+    else {
+      assert.match(trigger, /pull_request:\s+paths:/);
+      assert.match(source, /build-desktop-darwin:\s+if: .*github.event_name != 'pull_request'/);
+    }
     assert.doesNotMatch(source, /dorny\/paths-filter/);
   }
   const docker = readFileSync(dockerWorkflowPath, "utf8");
@@ -405,8 +413,8 @@ test("packaging runs on main without allocating pull-request runners", () => {
   );
   assert.match(
     docker,
-    /cancel-in-progress: \$\{\{ !startsWith\(github\.ref, 'refs\/tags\/'\) && !\(github\.event_name == 'workflow_dispatch' && inputs\.publish == 'true'\) \}\}/,
-    "Docker cancels superseded non-tag main checks while preserving tag and manual publish runs",
+    /cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' && !startsWith\(github\.ref, 'refs\/tags\/'\) && !\(github\.event_name == 'workflow_dispatch' && inputs\.publish == 'true'\) \}\}/,
+    "Docker preserves main, tag and manual publish runs",
   );
   const nix = readFileSync(nixWorkflowPath, "utf8");
   assert.match(nix.split("jobs:", 1)[0], /^\s+workflow_dispatch:/m);
@@ -422,7 +430,7 @@ test("CI and desktop packaging verify release branches isolated from main traffi
   assert.match(trigger, /^\s+workflow_dispatch:/m);
   assert.match(trigger, /pull_request:\s*\n\s+paths:/);
   assert.match(trigger, /- "packages\/desktop\/\*\*"/);
-  assert.match(trigger, /^\s+cancel-in-progress: true$/m);
+  assert.ok(trigger.includes("cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}"));
   assert.doesNotMatch(source, /dorny\/paths-filter/);
   for (const action of ["actions/checkout", "actions/setup-node", "actions/upload-artifact"]) {
     assert.match(source, new RegExp(`${action}@[0-9a-f]{40} # v\\d+\\.\\d+\\.\\d+`));
@@ -497,6 +505,8 @@ test("quality preserves commands and routes each domain independently after fail
       "npm run build:plugin",
       "npm run test --workspace=@getpaseo/plugin",
       "npm run test --workspace=@getpaseo/protocol",
+      "npm run build:workflows && npm run test --workspace=@getpaseo/workflows",
+      "npm run build:editable && npm run test:editable",
       "npm run test --workspace=@getpaseo/client",
       "npm run test --workspace=@getpaseo/highlight",
       "npm run typecheck:examples --workspace=@getpaseo/client",
@@ -746,7 +756,7 @@ process.exit(rows.length === 3 ? 7 : 0);
     assert.equal(rows.length, 3);
     assert.deepEqual(
       rows.map((row) => row.args[1]),
-      ["build:protocol", "build:client", "build:highlight"],
+      ["build:protocol", "build:workflows", "build:client"],
     );
     assert.ok(
       rows.every(

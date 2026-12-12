@@ -1,7 +1,8 @@
 import { useCallback } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { AlarmClock, Moon } from "lucide-react-native";
+import AlarmClock from "lucide-react-native/icons/alarm-clock";
+import Moon from "lucide-react-native/icons/moon";
 import { withUnistyles } from "react-native-unistyles";
 import type { Theme } from "@/styles/theme";
 import { useSessionStore } from "@/stores/session-store";

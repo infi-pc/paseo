@@ -2,7 +2,7 @@ import { ChaptersOutline, ChapterRow, ChapterStatus } from "./outline";
 import { chapterStyles as styles } from "./styles";
 import React, { useCallback, useMemo, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
-import { BookOpen } from "lucide-react-native";
+import BookOpen from "lucide-react-native/icons/book-open";
 import { withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import invariant from "tiny-invariant";

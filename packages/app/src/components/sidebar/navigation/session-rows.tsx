@@ -1,4 +1,5 @@
-import { ChevronDown, ChevronRight } from "lucide-react-native";
+import ChevronDown from "lucide-react-native/icons/chevron-down";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
@@ -26,9 +27,9 @@ import type { useSidebarNavigation } from "./use-navigation";
 const LEADING_SLOT_HEIGHT = 20;
 
 export const SidebarSessionsContext = createContext<
-  Pick<ReturnType<typeof useSidebarNavigation>, "sessions" | "sections">
->({ sessions: new Map(), sections: [] });
-
+  Pick<ReturnType<typeof useSidebarNavigation>, "sessions" | "sections" | "unreadByProject"> &
+    Partial<Pick<ReturnType<typeof useSidebarNavigation>, "rows" | "selectedProject">>
+>({ sessions: new Map(), sections: [], unreadByProject: new Map() });
 export function useWorkspaceSessionDisclosure(workspaceKey: string, section?: InboxSection) {
   const { sessions } = useContext(SidebarSessionsContext);
   const preferenceKey = `sessions:${section ?? "project"}:${workspaceKey}`;

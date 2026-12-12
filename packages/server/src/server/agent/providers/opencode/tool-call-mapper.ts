@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { withToolCallTitle } from "../tool-call-mapper-utils.js";
 
-import type { ToolCallTimelineItem } from "../../agent-sdk-types.js";
+import type { McpToolIdentity, ToolCallTimelineItem } from "../../agent-sdk-types.js";
 import { normalizeToolCallStatus } from "../tool-call-mapper-utils.js";
 import { deriveOpencodeToolDetail } from "./tool-call-detail-parser.js";
+import { openCodeMcpToolName } from "./v2/session-mcp.js";
 
 interface OpencodeToolCallParams {
   toolName: string;
@@ -14,6 +15,7 @@ interface OpencodeToolCallParams {
   error?: unknown;
   title?: unknown;
   metadata?: Record<string, unknown>;
+  mcp?: McpToolIdentity;
 }
 
 const OpencodeRawToolCallSchema = z
@@ -28,6 +30,23 @@ const OpencodeRawToolCallSchema = z
     metadata: z.record(z.string(), z.unknown()).optional(),
   })
   .passthrough();
+
+/**
+ * Reads OpenCode's `<server>_<tool>` name. The separator also occurs inside names, so only a
+ * configured server matches, and a name that two servers claim stays unread.
+ */
+export function readOpenCodeMcpTool(
+  name: string,
+  serverNames: readonly string[],
+): McpToolIdentity | undefined {
+  const matches = serverNames.flatMap((server) => {
+    const prefix = openCodeMcpToolName(server, "");
+    return name.startsWith(prefix) && name.length > prefix.length
+      ? [{ server, tool: name.slice(prefix.length) }]
+      : [];
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
 
 export function mapOpencodeToolCall(params: OpencodeToolCallParams): ToolCallTimelineItem | null {
   const parsed = OpencodeRawToolCallSchema.safeParse(params);
@@ -54,6 +73,7 @@ export function mapOpencodeToolCall(params: OpencodeToolCallParams): ToolCallTim
       type: "tool_call",
       callId,
       name,
+      ...(params.mcp ? { mcp: params.mcp } : {}),
       status: "failed",
       detail,
       error: error ?? { message: "Tool call failed" },
@@ -64,6 +84,7 @@ export function mapOpencodeToolCall(params: OpencodeToolCallParams): ToolCallTim
     type: "tool_call",
     callId,
     name,
+    ...(params.mcp ? { mcp: params.mcp } : {}),
     status,
     detail,
     error: null,

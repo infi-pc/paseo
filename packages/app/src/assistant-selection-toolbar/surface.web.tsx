@@ -13,7 +13,8 @@ import { createPortal } from "react-dom";
 import { View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
-import { MessageSquarePlus, Quote } from "lucide-react-native";
+import MessageSquarePlus from "lucide-react-native/icons/message-square-plus";
+import Quote from "lucide-react-native/icons/quote";
 import { AssistantSelectionCopySurface } from "@/assistant-selection-copy/surface";
 import { Button } from "@/components/ui/button";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -45,7 +46,7 @@ export function AssistantSelectionToolbarSurface({
   const busyRef = useRef(false);
   const layer = useOverlayLayer("floating");
   const dismiss = useCallback(() => setSelection(null), []);
-  const setScope = useOverlayRegistration({
+  const { ref: setScope } = useOverlayRegistration({
     keys: ["Escape"],
     active: enabled && selection !== null,
     layer,

@@ -10,6 +10,7 @@ import type {
   AgentCapabilityFlags,
   AgentOptionControl,
   AgentMetadata,
+  AgentMetric,
   AgentMode,
   AgentPermissionRequest,
   AgentPersistenceHandle,
@@ -131,6 +132,7 @@ export function toStoredAgentRecord(
     runtimeInfo,
     controls: normalizeControls(agent.controls),
     persistence,
+    ...projectSessionMetrics(agent.sessionMetrics),
     lastError: agent.lastError ?? undefined,
     requiresAttention: agent.attention.requiresAttention,
     attentionReason: agent.attention.requiresAttention ? agent.attention.attentionReason : null,
@@ -147,6 +149,23 @@ export function toStoredAgentRecord(
 function projectUsageScopeKey(agent: ManagedAgent): string | undefined {
   const usageSession = agent.session?.usageSession?.();
   return usageSession ? `${usageSession.sessionKey}:${usageSession.model ?? ""}` : undefined;
+}
+
+function projectAgentStatusAndTurn(
+  agent: ManagedAgent,
+): Pick<AgentSnapshotPayload, "status" | "activeTurn" | "nextTurnPending"> {
+  const status = agent.lifecycle === "idle" && agent.pendingTurnClaim ? "running" : agent.lifecycle;
+  const activeTurn = agent.activeTurnId
+    ? {
+        turnId: agent.activeTurnId,
+        startedAt: agent.activeTurnStartedAt?.toISOString() ?? null,
+      }
+    : null;
+  return {
+    status,
+    activeTurn,
+    ...(agent.pendingTurnClaim ? { nextTurnPending: true } : {}),
+  };
 }
 
 export function toAgentPayload(
@@ -173,13 +192,7 @@ export function toAgentPayload(
     updatedAt: agent.updatedAt.toISOString(),
     lastActivityAt: agent.lastActivityAt.toISOString(),
     lastUserMessageAt: agent.lastUserMessageAt ? agent.lastUserMessageAt.toISOString() : null,
-    status: agent.lifecycle,
-    activeTurn: agent.activeTurnId
-      ? {
-          turnId: agent.activeTurnId,
-          startedAt: agent.activeTurnStartedAt?.toISOString() ?? null,
-        }
-      : null,
+    ...projectAgentStatusAndTurn(agent),
     capabilities: cloneCapabilities(agent.capabilities),
     currentModeId: agent.currentModeId,
     availableModes: cloneAvailableModes(agent.availableModes),
@@ -197,6 +210,7 @@ export function toAgentPayload(
     metadata: agent.metadata,
     archivedAt: options?.archivedAt ?? null,
     ...visibilityFlags(agent),
+    ...projectSessionMetrics(agent.sessionMetrics),
   };
 
   const usageScopeKey = projectUsageScopeKey(agent);
@@ -291,11 +305,17 @@ function buildStoredOptionControls(
   };
 }
 
-function visibleStoredBackgroundWork(
+/** Internal and archived records report no live activity. */
+function visibleStoredActivity(
   record: StoredAgentRecord,
-  summary: AgentSnapshotPayload["backgroundWork"],
-): AgentSnapshotPayload["backgroundWork"] {
-  return record.internal || record.archivedAt ? undefined : summary;
+  activity: Pick<AgentSnapshotPayload, "backgroundWork" | "waitingOn">,
+): Pick<AgentSnapshotPayload, "backgroundWork" | "waitingOn"> {
+  if (record.internal || record.archivedAt) return {};
+  const { backgroundWork, waitingOn } = activity;
+  return {
+    ...(backgroundWork ? { backgroundWork } : {}),
+    ...(waitingOn === undefined ? {} : { waitingOn }),
+  };
 }
 
 export function buildStoredAgentPayload(
@@ -303,6 +323,7 @@ export function buildStoredAgentPayload(
   validProviders: Iterable<AgentProvider>,
   effectiveOptionsFor: EffectiveOptionsResolver,
   backgroundWork?: AgentSnapshotPayload["backgroundWork"],
+  waitingOn?: number,
 ): AgentSnapshotPayload {
   const defaultCapabilities = {
     supportsStreaming: false,
@@ -346,7 +367,7 @@ export function buildStoredAgentPayload(
     lastActivityAt: record.lastActivityAt ?? updatedAt.toISOString(),
     lastUserMessageAt: lastUserMessageAt ? lastUserMessageAt.toISOString() : null,
     status: record.lastStatus,
-    backgroundWork: visibleStoredBackgroundWork(record, backgroundWork),
+    ...visibleStoredActivity(record, { backgroundWork, waitingOn }),
     capabilities: defaultCapabilities,
     currentModeId: record.lastModeId ?? null,
     availableModes: [],
@@ -363,6 +384,7 @@ export function buildStoredAgentPayload(
     labels: normalizeLabels(record.labels),
     metadata: record.metadata,
     ...(typeof record.lastError === "string" ? { lastError: record.lastError } : {}),
+    ...projectSessionMetrics(record.sessionMetrics),
     ...(providerAvailable ? {} : { providerUnavailable: true }),
   };
 }
@@ -382,6 +404,7 @@ export function toAgentListItemPayload(agent: AgentSnapshotPayload): AgentListIt
     effectiveThinkingOptionId: agent.effectiveThinkingOptionId,
     status: agent.status,
     ...(agent.backgroundWork ? { backgroundWork: agent.backgroundWork } : {}),
+    ...(agent.waitingOn === undefined ? {} : { waitingOn: agent.waitingOn }),
     cwd: agent.cwd,
     createdAt: agent.createdAt,
     updatedAt: agent.updatedAt,
@@ -395,6 +418,17 @@ export function toAgentListItemPayload(agent: AgentSnapshotPayload): AgentListIt
   };
 }
 
+export interface AgentActivityComparable {
+  id: string;
+  status: AgentSnapshotPayload["status"];
+  requiresAttention?: boolean;
+  updatedAt: string;
+  lastUserMessageAt?: string | null;
+  attentionTimestamp?: string | null;
+  archivedAt?: string | null;
+  createdAt: string;
+}
+
 function parseTimestamp(value: string | null | undefined): number {
   if (!value) {
     return 0;
@@ -403,7 +437,7 @@ function parseTimestamp(value: string | null | undefined): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-function resolveAgentListActivityTime(agent: AgentListItemPayload): number {
+export function resolveAgentListActivityTime(agent: AgentActivityComparable): number {
   return Math.max(
     parseTimestamp(agent.updatedAt),
     parseTimestamp(agent.lastUserMessageAt),
@@ -413,26 +447,36 @@ function resolveAgentListActivityTime(agent: AgentListItemPayload): number {
   );
 }
 
-function compareAgentListItems(a: AgentListItemPayload, b: AgentListItemPayload): number {
+export const AGENT_STATUS_SORT_ORDER: Record<string, number> = {
+  running: 0,
+  initializing: 1,
+  idle: 2,
+  error: 3,
+  closed: 4,
+};
+
+export function compareAgentListItems(
+  a: AgentActivityComparable,
+  b: AgentActivityComparable,
+): number {
   const attentionDelta =
     Number(b.requiresAttention ?? false) - Number(a.requiresAttention ?? false);
   if (attentionDelta !== 0) {
     return attentionDelta;
   }
 
-  const statusOrder = {
-    running: 0,
-    initializing: 1,
-    idle: 2,
-    error: 3,
-    closed: 4,
-  } as Record<string, number>;
-  const statusDelta = (statusOrder[a.status] ?? 999) - (statusOrder[b.status] ?? 999);
+  const statusDelta =
+    (AGENT_STATUS_SORT_ORDER[a.status] ?? 999) - (AGENT_STATUS_SORT_ORDER[b.status] ?? 999);
   if (statusDelta !== 0) {
     return statusDelta;
   }
 
-  return resolveAgentListActivityTime(b) - resolveAgentListActivityTime(a);
+  const timeDelta = resolveAgentListActivityTime(b) - resolveAgentListActivityTime(a);
+  if (timeDelta !== 0) {
+    return timeDelta;
+  }
+
+  return a.id.localeCompare(b.id);
 }
 
 export function selectAgentListItems(
@@ -489,9 +533,7 @@ function buildSerializableConfig(config: AgentSessionConfig): SerializableAgentC
     }
   }
   if (config.toolPolicy) {
-    serializable.toolPolicy = {
-      preapproved: config.toolPolicy.preapproved.map((grant) => ({ ...grant })),
-    };
+    serializable.toolPolicy = structuredClone(config.toolPolicy);
   }
   if (config.systemPrompt) {
     serializable.systemPrompt = config.systemPrompt;
@@ -623,6 +665,13 @@ function sanitizeMetadataArray(value: unknown): AgentMetadata[] | undefined {
     .map((entry) => sanitizeMetadata(entry))
     .filter((entry): entry is AgentMetadata => entry !== undefined);
   return sanitized.length > 0 ? sanitized : undefined;
+}
+
+/** A session with no metrics carries no field, on the wire and on disk. */
+function projectSessionMetrics(metrics: AgentMetric[] | undefined): {
+  sessionMetrics?: AgentMetric[];
+} {
+  return metrics?.length ? { sessionMetrics: metrics.map((metric) => ({ ...metric })) } : {};
 }
 
 type UsageNumericField = Exclude<keyof AgentUsage, never>;

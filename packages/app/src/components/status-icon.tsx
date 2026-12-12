@@ -2,12 +2,13 @@ import { useMemo, type ReactElement, type ReactNode } from "react";
 import { View } from "react-native";
 import Animated from "react-native-reanimated";
 import { useStatusPulse } from "@/hooks/use-status-pulse";
-import { CircleAlert } from "lucide-react-native";
+import CircleAlert from "lucide-react-native/icons/circle-alert";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 import type { SurfaceBackdrop } from "@/styles/surface-backdrop";
 import { getStatusDotColor } from "@/utils/status-dot-color";
 import { StatusRing } from "@/components/status-ring";
+import { StatusWaitingRing } from "@/components/status-ring/waiting";
 import { getStatusRingOffset } from "@/components/status-ring/geometry";
 import {
   STATUS_INDICATOR_ALERT_SIZE,
@@ -42,6 +43,7 @@ export function StatusIcon({
   const bucket = statusBucket;
   const pulseStyle = useStatusPulse(bucket, attentionTimestamp);
   const isRunning = bucket === "running";
+  const isWaiting = bucket === "waiting";
   let statusDotColor: string | undefined;
   if (bucket === "failed") statusDotColor = styles.statusDotFailed.color;
   else if (bucket === "attention") statusDotColor = styles.statusDotAttention.color;
@@ -73,7 +75,12 @@ export function StatusIcon({
           <StatusRing backdrop={backdrop} />
         </View>
       ) : null}
-      {statusDotColor ? <Animated.View style={[statusDotStyle, pulseStyle]} /> : null}
+      {isWaiting ? (
+        <View style={styles.statusRing} accessibilityLabel="Agent waiting">
+          <StatusWaitingRing backdrop={backdrop} />
+        </View>
+      ) : null}
+      {statusDotColor ? <View style={statusDotStyle} /> : null}
       {showNeedsInputAlert ? (
         <Animated.View style={[styles.statusAlertOverlay, pulseStyle]}>
           <ThemedCircleAlert size={STATUS_INDICATOR_ALERT_SIZE} uniProps={needsInputAlertMapping} />
@@ -107,6 +114,8 @@ const styles = StyleSheet.create((theme) => ({
   surface0: { borderColor: theme.colors.surface0 },
   surface1: { borderColor: theme.colors.surface1 },
   surface2: { borderColor: theme.colors.surface2 },
+  surfaceHover: { borderColor: theme.colors.surfaceHover },
+  surfaceSelected: { borderColor: theme.colors.surfaceSelected },
   surfaceSidebar: { borderColor: theme.colors.surfaceSidebar },
   surfaceSidebarHover: { borderColor: theme.colors.surfaceSidebarHover },
   surfaceSidebarSelected: { borderColor: theme.colors.surfaceSidebarSelected },
