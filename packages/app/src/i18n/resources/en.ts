@@ -3,6 +3,20 @@ import { pluginGallery } from "./plugin-gallery";
 export const en = {
   // FORK(editable): Workshop picker and release controls.
   editable: {
+    upstream: "Upstream",
+    upstreamRefresh: "Refresh upstream",
+    upstreamChecking: "Checking…",
+    upstreamCurrent: "Up to date",
+    upstreamOne: "1 commit behind",
+    upstreamMany: "commits behind",
+    upstreamStart: "Start resolving",
+    upstreamStarting: "Starting…",
+    upstreamOpen: "Open sync",
+    upstreamCached: "Local snapshot",
+    upstreamUnknown: "Refresh to check for changes",
+    upstreamFailed: "Could not check upstream. Try again.",
+    upstreamChecked: "Checked",
+    upstreamRebuild: "A signed desktop rebuild may be needed.",
     placeholder: "Ask or edit this component…",
     editScreen: "Edit this screen",
     pickHint: "Click a component to ask or edit. Esc to cancel.",

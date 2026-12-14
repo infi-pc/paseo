@@ -6,6 +6,7 @@ import {
   editableJobStartRpc,
   editableJobWatchSub,
   editableStatusRpc,
+  editableUpstreamRpc,
   editableWipCreateRpc,
   editableWipDiscardRpc,
   editableWipUpdateMetaRpc,
@@ -19,8 +20,11 @@ import {
   extractEditableMeta,
   findWorkspaceForWip,
   listEditableWips,
+  type PluginPaseoApi,
   readPluginEditableConfig,
 } from "./server/workspaces.js";
+
+import { createUpstreamHandler, verifyUpstreamShip } from "./server/upstream.js";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-_]{0,47}$/;
 
@@ -122,6 +126,57 @@ async function ensureWipWorktreeOnDisk(input: {
   };
 }
 
+async function createWip(
+  input: { slug: string; title?: string; icon?: string; summary?: string; agentId?: string },
+  paseo: PluginPaseoApi,
+) {
+  const slug = input.slug.trim().toLowerCase();
+  if (!SLUG_RE.test(slug)) {
+    return { ok: false, error: `Invalid branch slug: ${input.slug}` };
+  }
+  const editableHome = resolveEditableHome();
+  const cfg = await readPluginEditableConfig(editableHome);
+  if (!cfg.initialized) {
+    return { ok: false, error: "Editable home is not initialized" };
+  }
+
+  const worktreePath = path.join(cfg.worktreesDir, slug);
+  const createdWt = await ensureWipWorktreeOnDisk({
+    editableHome,
+    worktreePath,
+    slug,
+    summary: input.summary,
+    agentId: input.agentId,
+  });
+  if (!createdWt.ok) {
+    return { ok: false, error: createdWt.error };
+  }
+
+  const existingWs = await findWorkspaceForWip(paseo, { slug, worktreePath });
+  const existingMeta = existingWs ? extractEditableMeta(existingWs) : null;
+  const metadata = mergeCreateMetadata(existingMeta, {
+    slug,
+    branch: createdWt.branch,
+    baseSha: createdWt.baseSha,
+    title: input.title,
+    icon: input.icon,
+    summary: input.summary,
+    agentId: input.agentId,
+  });
+
+  const { workspaceId } = await ensureEditableWorkspace(paseo, {
+    repoDir: cfg.repoDir,
+    worktreePath,
+    slug,
+    metadata,
+  });
+  // Retire the legacy JSON file written by standalone `paseo-ed wip create` now that Meta workspace owns it.
+  await fs
+    .rm(path.join(cfg.home, "branches", `${slug}.json`), { force: true })
+    .catch(() => undefined);
+
+  return { ok: true, slug, branch: createdWt.branch, worktreePath, workspaceId, metadata };
+}
 export default function contribute(server: PluginServerContext) {
   const jobs = new EditableJobManager();
 
@@ -146,54 +201,9 @@ export default function contribute(server: PluginServerContext) {
     return listEditableWips(context.paseo, jobs.activeJobsBySlug());
   });
 
-  server.handle(editableWipCreateRpc, async (input, context) => {
-    const slug = input.slug.trim().toLowerCase();
-    if (!SLUG_RE.test(slug)) {
-      return { ok: false, error: `Invalid branch slug: ${input.slug}` };
-    }
-    const editableHome = resolveEditableHome();
-    const cfg = await readPluginEditableConfig(editableHome);
-    if (!cfg.initialized) {
-      return { ok: false, error: "Editable home is not initialized" };
-    }
-
-    const worktreePath = path.join(cfg.worktreesDir, slug);
-    const createdWt = await ensureWipWorktreeOnDisk({
-      editableHome,
-      worktreePath,
-      slug,
-      summary: input.summary,
-      agentId: input.agentId,
-    });
-    if (!createdWt.ok) {
-      return { ok: false, error: createdWt.error };
-    }
-
-    const existingWs = await findWorkspaceForWip(context.paseo, { slug, worktreePath });
-    const existingMeta = existingWs ? extractEditableMeta(existingWs) : null;
-    const metadata = mergeCreateMetadata(existingMeta, {
-      slug,
-      branch: createdWt.branch,
-      baseSha: createdWt.baseSha,
-      title: input.title,
-      icon: input.icon,
-      summary: input.summary,
-      agentId: input.agentId,
-    });
-
-    const { workspaceId } = await ensureEditableWorkspace(context.paseo, {
-      repoDir: cfg.repoDir,
-      worktreePath,
-      slug,
-      metadata,
-    });
-    // Retire the legacy JSON file written by standalone `paseo-ed wip create` now that Meta workspace owns it.
-    await fs
-      .rm(path.join(cfg.home, "branches", `${slug}.json`), { force: true })
-      .catch(() => undefined);
-
-    return { ok: true, slug, branch: createdWt.branch, worktreePath, workspaceId, metadata };
-  });
+  server.handle(editableWipCreateRpc, (input, context) => createWip(input, context.paseo));
+  const upstream = createUpstreamHandler(createWip);
+  server.handle(editableUpstreamRpc, (input, context) => upstream(input.action, context.paseo));
 
   server.handle(editableWipUpdateMetaRpc, async (input, context) => {
     const slug = input.slug.trim().toLowerCase();
@@ -285,8 +295,10 @@ export default function contribute(server: PluginServerContext) {
     return { ok: true, removed: slug, archivedWorkspaceId };
   });
 
-  server.handle(editableJobStartRpc, (input, context) => {
+  server.handle(editableJobStartRpc, async (input, context) => {
     try {
+      if (input.kind === "ship" && input.slug)
+        await verifyUpstreamShip(input.slug, input.expectSha);
       const started = jobs.startJob(input, context.paseo);
       return {
         ok: true,

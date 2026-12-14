@@ -9,6 +9,8 @@ import {
 } from "@/runtime/host-runtime";
 import {
   EDITABLE_PLUGIN_ID,
+  editableUpstreamRpc,
+  type UpstreamSnapshot,
   editableJobStartRpc,
   editableJobWatchSub,
   editableWipCreateRpc,
@@ -85,6 +87,7 @@ export interface EditablePluginController {
     input: EditablePluginStartJobInput,
     overrideServerId?: string,
   ) => Promise<EditableJobEvent>;
+  upstream: (action: "status" | "refresh" | "start") => Promise<UpstreamSnapshot>;
   triggerGitSync: (overrideServerId?: string) => void;
 }
 
@@ -635,6 +638,30 @@ export function useEditablePlugin(options: {
     [workshopServerId, watchJobInternal, refreshWips],
   );
 
+  const upstream = useCallback(
+    async (action: "status" | "refresh" | "start") => {
+      const client = getConnectedMetaClient(workshopServerId);
+      if (!client) throw new Error("Workshop daemon is offline");
+      try {
+        const result = await callPluginRpc(editableUpstreamRpc, makeInvoker(client), { action });
+        if (action === "start") await refreshWips();
+        return result;
+      } catch (error) {
+        if (action === "start") void refreshWips();
+        if (
+          error instanceof Error &&
+          /does not contribute RPC editable\.upstream|unknown (rpc )?method|no handler|method .*not (registered|found)/i.test(
+            error.message,
+          )
+        ) {
+          throw new Error("Update the Workshop daemon to use upstream sync.", { cause: error });
+        }
+        throw error;
+      }
+    },
+    [workshopServerId, refreshWips],
+  );
+
   const triggerGitSync = useCallback(
     (overrideServerId?: string) => {
       const targetServerId = overrideServerId ?? workshopServerId;
@@ -660,6 +687,7 @@ export function useEditablePlugin(options: {
     updateWipMeta,
     discardWip,
     startJob,
+    upstream,
     triggerGitSync,
   };
 }

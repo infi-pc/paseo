@@ -132,6 +132,7 @@ try {
     changes: git("status", "--porcelain"),
     platform: process.platform,
     startedAt: new Date().toISOString(),
+    plannedSteps: plan.length,
     steps: [],
   };
   const env = {

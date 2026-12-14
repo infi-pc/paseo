@@ -12,7 +12,7 @@ import {
   EditableLoadButton,
   EditableShipButton,
 } from "./EditableTooltip.web";
-import type { EditableJobSummary, EditableShipState } from "./plugin-contracts";
+import type { EditableJobSummary, EditableShipState, UpstreamSnapshot } from "./plugin-contracts";
 import type {
   EditableBranchAgentRecord,
   EditableBranchEntry,
@@ -1074,7 +1074,122 @@ function WorkshopOfflineBanner({
   );
 }
 
+function useUpstream(
+  request: EditablePluginController["upstream"],
+  onOpen: (slug: string, agentId: string) => void,
+) {
+  const { t } = useTranslation();
+  const [data, setData] = useState<UpstreamSnapshot | null>(null);
+  const [pending, setPending] = useState<"status" | "refresh" | "start" | null>("status");
+  const [failure, setFailure] = useState("");
+  const generation = useRef(0);
+  const cancel = useRef<AbortSignal | null>(null);
+  const run = useStableEvent(async (action: "status" | "refresh" | "start") => {
+    const id = ++generation.current;
+    const signal = cancel.current;
+    setPending(action);
+    setFailure("");
+    try {
+      const next = await request(action);
+      if (signal?.aborted || id !== generation.current) return;
+      setData(next);
+      if (action === "start" && next.slug && next.agentId) onOpen(next.slug, next.agentId);
+    } catch (error) {
+      if (!signal?.aborted && id === generation.current)
+        setFailure(error instanceof Error ? error.message : t("editable.upstreamFailed"));
+    } finally {
+      if (!signal?.aborted && id === generation.current) setPending(null);
+    }
+  });
+  useEffect(() => {
+    const controller = new AbortController();
+    cancel.current = controller.signal;
+    void run("status");
+    return () => {
+      controller.abort();
+    };
+  }, [request, run]);
+
+  const refresh = useStableEvent(() => void run("refresh"));
+  const start = useStableEvent(() => {
+    if (data?.slug && data.agentId) onOpen(data.slug, data.agentId);
+    else void run("start");
+  });
+  return { data, pending, failure, refresh, start };
+}
+
+function UpstreamCount({ data, loading }: { data: UpstreamSnapshot | null; loading: boolean }) {
+  const { t } = useTranslation();
+  const count = data?.behind;
+  const date = data?.checkedAt
+    ? new Date(data.checkedAt).toLocaleString(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : null;
+  let label = t("editable.upstreamUnknown");
+  if (count === 0) label = t("editable.upstreamCurrent");
+  if (count === 1) label = t("editable.upstreamOne");
+  if (count != null && count > 1) label = count + " " + t("editable.upstreamMany");
+  return (
+    <div aria-live="polite">
+      <strong style={branchNameStyle}>{loading ? t("editable.upstreamChecking") : label}</strong>
+      {count != null ? (
+        <div style={mutedStyle} title={data?.targetSha ?? undefined}>
+          {date ? t("editable.upstreamChecked") + " " + date : t("editable.upstreamCached")}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function UpstreamSection({
+  request,
+  onOpen,
+  busy,
+}: {
+  request: EditablePluginController["upstream"];
+  onOpen: (slug: string, agentId: string) => void;
+  busy: boolean;
+}) {
+  const { t } = useTranslation();
+  const { data, pending, failure, refresh, start } = useUpstream(request, onOpen);
+  const count = data?.behind;
+  const disabled = busy || pending !== null;
+  const open = Boolean(data?.slug && data?.agentId);
+  let primary = t("editable.upstreamStart");
+  if (open) primary = t("editable.upstreamOpen");
+  if (pending === "start") primary = t("editable.upstreamStarting");
+  return (
+    <div style={sectionStyle}>
+      <div style={rowBetweenStyle}>
+        <span style={sectionLabelStyle}>{t("editable.upstream")}</span>
+        <Button size="sm" variant="ghost" disabled={disabled} onPress={refresh}>
+          {pending === "refresh" ? t("editable.upstreamChecking") : t("editable.upstreamRefresh")}
+        </Button>
+      </div>
+      <div style={rowBetweenStyle}>
+        <UpstreamCount data={data} loading={pending === "status"} />
+        {data?.slug || Boolean(count) ? (
+          <Button size="sm" disabled={disabled} onPress={start}>
+            {primary}
+          </Button>
+        ) : null}
+      </div>
+      {data?.requiresRebuild ? <div style={mutedStyle}>{t("editable.upstreamRebuild")}</div> : null}
+      {failure ? (
+        <div role="alert" style={errorTextStyle}>
+          {failure}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function StatusPopover({
+  upstream,
   bridge,
   branches,
   main,
@@ -1123,6 +1238,7 @@ function StatusPopover({
   onReloadLoaded: () => void;
   onShipBranch: (request: EditableShipRequest) => void;
   onDiscardBranch: (input: { slug: string; workspaceId: string | null }) => void;
+  upstream?: EditablePluginController["upstream"];
   onOpenChat: (slug: string, agentId: string) => void;
   onStartWorkshop: () => void;
   onSync: () => void;
@@ -1193,6 +1309,9 @@ function StatusPopover({
         {syncMessage ? <div style={mutedStyle}>{syncMessage}</div> : null}
       </div>
 
+      {upstream && canOpenChat ? (
+        <UpstreamSection key={workshop.hostId} request={upstream} busy={busy} onOpen={onOpenChat} />
+      ) : null}
       <WorkshopFooter
         bridge={bridge}
         branches={branches}
@@ -1428,6 +1547,7 @@ function useBranchActions({
   });
 
   return {
+    upstream: editablePlugin?.upstream,
     failed,
     syncMessage,
     busy,
@@ -1655,6 +1775,7 @@ function StatusPopoverPanel({
   }
   return (
     <StatusPopover
+      upstream={actions.upstream}
       bridge={bridge}
       branches={branches}
       main={main}
@@ -1944,6 +2065,8 @@ const barStyle = {
 
 const popoverStyle = {
   width: 348,
+  maxHeight: "calc(100vh - 90px)",
+  overflowY: "auto",
   maxWidth: "calc(100vw - 24px)",
   background: "#161a22",
   color: "#f8fafc",
@@ -1986,7 +2109,7 @@ const branchNameStyle = {
   textOverflow: "ellipsis",
   whiteSpace: "nowrap",
 } as const;
-const errorTextStyle = { color: "#f87171", fontSize: 11 } as const;
+const errorTextStyle = { overflowWrap: "anywhere", color: "#f87171", fontSize: 11 } as const;
 
 const rowBetweenStyle = {
   display: "flex",

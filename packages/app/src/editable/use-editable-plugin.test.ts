@@ -7,6 +7,7 @@ import { mergeDesktopAndPluginBranches, shouldAutoLoadProdAfterShip } from "./us
 describe("editable plugin contracts parity", () => {
   it("matches plugins/editable/shared/contracts.ts method names and schemas", () => {
     expect(appContracts.EDITABLE_PLUGIN_ID).toBe(serverContracts.EDITABLE_PLUGIN_ID);
+    expect(appContracts.editableUpstreamRpc.name).toBe(serverContracts.editableUpstreamRpc.name);
     expect(appContracts.editableStatusRpc.name).toBe(serverContracts.editableStatusRpc.name);
     expect(appContracts.editableWipsListRpc.name).toBe(serverContracts.editableWipsListRpc.name);
     expect(appContracts.editableWipCreateRpc.name).toBe(serverContracts.editableWipCreateRpc.name);

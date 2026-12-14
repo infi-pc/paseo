@@ -163,7 +163,7 @@ async function readVerifiedWipChannel(
   }
 }
 
-async function readShipStateFile(
+export async function readShipStateFile(
   editableHome: string,
   slug: string,
 ): Promise<EditableShipState | null> {
@@ -490,9 +490,10 @@ function computeStagedReleaseInfo(input: {
   const requiresNative = Boolean(meta?.requiresNative);
   const hasAnyRelease = Boolean(releaseDigest || daemonReleaseDigest);
   const matchesDigest = hasAnyRelease && releaseSha === info.headSha;
-  const matchesDaemonOnly =
-    requiresDaemon && meta?.status === "ready" && meta.sourceSha === info.headSha;
-  const stagedMatchesHead = hasChanges && !info.dirty && (matchesDigest || matchesDaemonOnly);
+  // Native-only stages intentionally have no hot-swappable release.
+  const matchesMetadata =
+    !hasAnyRelease && meta?.status === "ready" && meta.sourceSha === info.headSha;
+  const stagedMatchesHead = hasChanges && !info.dirty && (matchesDigest || matchesMetadata);
   return {
     releaseDigest,
     daemonReleaseDigest,

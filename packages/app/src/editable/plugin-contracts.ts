@@ -124,6 +124,21 @@ const editableWipEntrySchema = z.object({
 });
 export type EditableWipEntry = z.infer<typeof editableWipEntrySchema>;
 
+// FORK(editable): upstream reads stay local unless the user requests a fetch.
+export const editableUpstreamRpc = defineRpc({
+  name: "editable.upstream",
+  input: z.object({ action: z.enum(["status", "refresh", "start"]) }),
+  output: z.object({
+    behind: z.number().int().nonnegative().nullable(),
+    targetSha: z.string().nullable(),
+    checkedAt: z.string().nullable(),
+    requiresRebuild: z.boolean(),
+    slug: z.string().nullable(),
+    agentId: z.string().nullable(),
+  }),
+});
+export type UpstreamSnapshot = z.infer<typeof editableUpstreamRpc.output>;
+
 export const editableStatusRpc = defineRpc({
   name: "editable.status",
   input: z.object({}).optional().default({}),

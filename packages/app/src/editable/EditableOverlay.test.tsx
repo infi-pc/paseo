@@ -583,9 +583,24 @@ describe("Editable overlay", () => {
         activeJob: null,
       },
     ];
+    let refreshes = 0;
+    let launches = 0;
     let jobCounter = 0;
     invokePluginRpc.mockImplementation(
       async (_pluginId: string, method: string, input: Record<string, unknown>) => {
+        if (method === "editable.upstream") {
+          if (input.action === "refresh" && ++refreshes === 1)
+            throw new Error("Upstream fetch failed");
+          if (input.action === "start") launches++;
+          return {
+            behind: refreshes > 1 ? 1 : 72,
+            targetSha: "a".repeat(40),
+            checkedAt: null,
+            requiresRebuild: true,
+            slug: launches ? "fast-branch" : null,
+            agentId: launches ? "agent-1" : null,
+          };
+        }
         if (method === "editable.wips.list") {
           return {
             initialized: true,
@@ -696,6 +711,23 @@ describe("Editable overlay", () => {
     expect(popover.textContent).toContain("Daemon");
     expect(popover.textContent).toContain("behind main");
     expect(popover.textContent).toContain("Fallback");
+
+    expect(await screen.findByText(/72 commits behind/)).toBeTruthy();
+    expect(refreshes).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh upstream" }));
+    expect(await screen.findByText(/Upstream fetch failed/)).toBeTruthy();
+    expect(screen.getByText(/72 commits behind/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh upstream" }));
+    expect(await screen.findByText(/1 commit behind/)).toBeTruthy();
+    expect(launches).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: "Start resolving" }));
+    expect(await screen.findByRole("dialog", { name: "fast-branch" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back to branches" }));
+    expect(await screen.findByRole("button", { name: "Open sync" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open sync" }));
+    expect(await screen.findByRole("dialog", { name: "fast-branch" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back to branches" }));
+    expect(launches).toBe(1);
 
     // Only the 2 branches with changes offer Load / Ship; question-only only offers Chat + discard
     expect(screen.getAllByRole("button", { name: "Load" })).toHaveLength(2);
@@ -1345,6 +1377,7 @@ describe("Editable overlay", () => {
       discardWip: vi.fn(),
       startJob,
       triggerGitSync: vi.fn(),
+      upstream: vi.fn().mockResolvedValue({ behind: 0, slug: null }),
     };
     const branchesWithPausedAndRunning = {
       ...titleDiffBranchesFixture,

@@ -111,6 +111,16 @@ Instead, `paseo-ed` uses two layers on macOS APFS:
    - If the branch fast-forwards (`behindMain === 0`), promotes the already-staged signed UI/daemon artifacts straight to `prod` without rebuilding; if diverged, merges and rebuilds cleanly.
    - Cleans up the WIP worktree, updates `wip-index.json`, and triggers a background `.warm` refill.
 
+### Resolve upstream on demand
+
+Open **Editable Paseo → Upstream** to see how many commits on the local `upstream/main` tracking ref are missing from `paseo-customizations`. **Refresh upstream** fetches only that ref. Opening the panel reads local Git data. Neither operation creates an agent or enables an automation.
+
+**Start resolving** fetches again and pins one commit. Workshop creates a standard Editable branch from the fork with an automatic-mode agent. **Open sync** reopens the same chat even after upstream advances. Finish or discard that WIP before starting a new one. The resolver follows [the fork conflict rules](fork.md#sync-with-upstream) in its own worktree. It compares baseline and merged verification, checks affected fork features and stages the candidate. A failing check belongs in the same chat.
+
+Use **Load** to try hot-swappable changes. For changes to native code or dependencies, test the separately signed desktop candidate. **Ship** remains a human action. The Workshop plugin checks that the reviewed, clean commit includes both the pinned upstream and the current fork and has a complete passing `npm run verify:local` report under `artifacts/local-verification`. Merge any newer fork changes into the WIP and repeat the checks before retrying.
+
+Workshop runs its own bundled Editable plugin. The host on port 6769 must provide `editable.upstream`. Loading a renderer and Main daemon release alone does not upgrade Workshop.
+
 ### Auto-sync and `git-sync`
 
 - When `~/.editable-paseo/config.json` sets `"autoPush": true`, `paseo-ed ship` automatically pushes `paseo-customizations` to `origin` after landing (soft-warning when offline instead of failing the ship; pass `--no-push` to skip).
