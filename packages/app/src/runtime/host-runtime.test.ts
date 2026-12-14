@@ -739,6 +739,29 @@ class BrowserClientLifecycle {
 }
 
 describe("HostRuntimeController", () => {
+  it("retries an offline host immediately when its daemon becomes ready", async () => {
+    const host = makeHost({ connections: [makeHost().connections[0]!] });
+    const latency = { "direct:lan:6767": new Error("stopped") as number | Error };
+    const clients: FakeDaemonClient[] = [];
+    const deps = makeDeps(latency, clients);
+    const probe = vi.spyOn(deps, "connectToDaemon");
+    const controller = new HostRuntimeController({ host, deps });
+    await controller.start({ autoProbe: false });
+    try {
+      latency["direct:lan:6767"] = 3;
+      await controller.runProbeCycleNow();
+      expect(probe).toHaveBeenCalledTimes(1);
+      await Promise.all([controller.retryOfflineHost(), controller.retryOfflineHost()]);
+      expect(controller.getSnapshot().connectionStatus).toBe("online");
+      await controller.retryOfflineHost();
+      expect(probe).toHaveBeenCalledTimes(2);
+      expect(clients).toHaveLength(1);
+      expect(clients[0]?.ensureConnectedCalls).toBe(0);
+    } finally {
+      await controller.stop();
+    }
+  });
+
   it("publishes an old host and mounts observations through the client interface", async () => {
     const host = makeHost();
     const client = new FakeDaemonClient();
@@ -5889,7 +5912,8 @@ describe("HostRuntimeStore initial connection hint bootstrap", () => {
     );
     expect(store.getSnapshot(host.serverId)?.helloRejectionEpisode).toBe(1);
 
-    // Background probe cycle skips refused connection without bumping episode.
+    // Neither a daemon-ready signal nor a background probe overrides a refusal.
+    await store.retryOfflineHost(host.serverId);
     await store.runProbeCycleNow(host.serverId);
     expect(probeAttempts).toBe(0);
     expect(store.getSnapshot(host.serverId)?.helloRejectionEpisode).toBe(1);

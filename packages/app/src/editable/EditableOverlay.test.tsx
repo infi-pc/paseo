@@ -22,6 +22,7 @@ const {
   invokePluginRpc,
   observePluginRpc,
   hostConnectedRef,
+  retryOfflineHost,
 } = vi.hoisted(() => ({
   isReady: vi.fn(() => true),
   push: vi.fn(),
@@ -72,12 +73,16 @@ const {
     }),
   ),
   hostConnectedRef: { current: true },
+  retryOfflineHost: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/runtime/host-runtime", () => ({
   isHostRuntimeConnected: (snap: { status?: string } | null) => snap?.status === "connected",
+  useHosts: () => [{ serverId: "workshop", label: "Workshop" }],
   useHostRuntimeIsConnected: (serverId: string) => Boolean(serverId && hostConnectedRef.current),
   getHostRuntimeStore: () => ({
-    getHosts: () => [],
+    getHosts: () => [{ serverId: "workshop" }],
+    retryOfflineHost,
+    subscribe: () => () => {},
     getSnapshot: (serverId: string) =>
       serverId && hostConnectedRef.current ? { status: "connected" } : null,
     getClient: () => ({
@@ -328,6 +333,7 @@ afterEach(() => {
   push.mockClear();
   send.mockClear();
   startWorkshop.mockClear();
+  retryOfflineHost.mockClear();
   invokePluginRpc.mockReset();
   invokePluginRpc.mockResolvedValue({
     initialized: true,
@@ -1306,6 +1312,67 @@ describe("Editable overlay", () => {
     const draftBadge = screen.getByText("Draft");
     fireEvent.mouseEnter(draftBadge);
     expect(screen.getByRole("tooltip").textContent).toContain("uncommitted or unstaged edits");
+  });
+
+  it("clears a late Workshop timeout without mislabeling a renderer failure", async () => {
+    const { useWorkshop } =
+      await vi.importActual<typeof import("./use-workshop")>("./use-workshop");
+    vi.useFakeTimers();
+    hostConnectedRef.current = false;
+    const daemon = {
+      status: "running" as const,
+      serverId: "workshop",
+      listen: "127.0.0.1:6769",
+      pid: 123,
+      home: "/workshop",
+      repoDir: "/repo",
+      worktrees: [],
+      error: null,
+    };
+    const bridge: EditableDesktopBridge = {
+      getStatus: vi.fn().mockResolvedValue(status),
+      switchRelease: vi.fn(),
+      useRecoveryRenderer: vi.fn(),
+      setPreviewUrl: vi.fn(),
+      openPreviewWindow: vi.fn(),
+      reportHealthy: vi.fn(),
+      startWorkshopDaemon: vi.fn().mockResolvedValue(daemon),
+    };
+    const props = { bridge, status, workshopDaemon: daemon, onPick: noopPick, layer: 100 };
+    function Fixture() {
+      const workshop = useWorkshop({ bridge, workshopDaemon: { ...daemon } });
+      return <EditableStatusPill {...props} workshop={workshop} popoverOpen />;
+    }
+    const view = render(<Fixture />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(retryOfflineHost).toHaveBeenCalledExactlyOnceWith("workshop");
+    retryOfflineHost.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect Workshop" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(retryOfflineHost).toHaveBeenCalledExactlyOnceWith("workshop");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16000);
+    });
+    expect(screen.getAllByText(/did not connect in time/)).toHaveLength(1);
+    expect(screen.queryByText("Could not change the renderer")).toBeNull();
+
+    hostConnectedRef.current = true;
+    view.rerender(<Fixture />);
+    expect(screen.getByText("Workshop :6769")).toBeTruthy();
+    expect(screen.queryByText(/did not connect in time/)).toBeNull();
+    expect(screen.queryByText("Could not change the renderer")).toBeNull();
+
+    retryOfflineHost.mockClear();
+    hostConnectedRef.current = false;
+    view.rerender(<Fixture />);
+    view.rerender(<Fixture />);
+    expect(retryOfflineHost).toHaveBeenCalledExactlyOnceWith("workshop");
+    expect(bridge.startWorkshopDaemon).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/did not connect in time/)).toBeNull();
   });
 
   it("shows explicit Workshop offline banner with 1-click Start Workshop when Meta-Daemon is offline and keeps Recovery usable", async () => {

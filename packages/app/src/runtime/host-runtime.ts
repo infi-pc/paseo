@@ -978,6 +978,20 @@ export class HostRuntimeController {
     this.activeClient?.ensureConnected(options);
   }
 
+  // FORK(editable): a managed daemon just became reachable. Resume the normal
+  // short probe schedule for this host, keeping refused routes and any probe in flight.
+  async retryOfflineHost(): Promise<void> {
+    if (!this.started || isHostRuntimeConnected(this.snapshot)) return;
+    if (this.activeClient) {
+      this.ensureConnected();
+      return;
+    }
+    this.connectionFirstSeenAt.clear();
+    this.trackConnectionFirstSeen();
+    if (!this.probeCycleInFlight) this.connectionLastProbedAt.clear();
+    await this.runProbeCycleNow();
+  }
+
   async reconnectVia(originServerId: string): Promise<void> {
     const routes = this.host.connections.filter(
       (connection) =>
@@ -3176,6 +3190,10 @@ export class HostRuntimeStore {
       }
     }
     return earliestServerId;
+  }
+
+  async retryOfflineHost(serverId: string): Promise<void> {
+    await this.controllers.get(serverId)?.retryOfflineHost();
   }
 
   ensureConnectedAll(options?: { verify?: boolean }): void {

@@ -139,6 +139,7 @@ export const en = {
     openWorkshopChat: "Open Workshop chat",
     startWorkshop: "Start Workshop",
     restartWorkshop: "Restart Workshop",
+    reconnectWorkshop: "Reconnect Workshop",
     workshopOfflineBanner: "Workshop offline — WIP management unavailable",
     workshopStarting: "Starting Workshop…",
     workshopConnected: "Running · Connected",

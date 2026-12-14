@@ -264,6 +264,21 @@ export function useWorkshop(options: UseWorkshopOptions = {}) {
     };
   }, []);
 
+  // FORK(editable): a late connection also resolves the timeout from an earlier Start.
+  useEffect(() => {
+    if (isConnected && workshopError) setWorkshopError(null);
+  }, [isConnected, workshopError]);
+
+  // A desktop status sample arrives every three seconds. Only kick the host runtime
+  // on a disconnect or a new daemon, then leave ongoing retries to its backoff.
+  const workshopPid = workshopDaemon?.pid;
+  useEffect(() => {
+    if (!managedWorkshop || !effectiveHostId || isConnected || startingWorkshop) return;
+    void getHostRuntimeStore()
+      .retryOfflineHost(effectiveHostId)
+      .catch(() => undefined);
+  }, [managedWorkshop, effectiveHostId, workshopPid, isConnected, startingWorkshop]);
+
   // Auto-pair the isolated desktop Workshop daemon when running.
   useEffect(() => {
     if (!managedWorkshop || !workshopDaemon || workshopDaemon.status !== "running") return;
@@ -423,10 +438,12 @@ export function useWorkshop(options: UseWorkshopOptions = {}) {
           serverId: current.serverId,
           hostname: WORKSHOP_NAME,
         });
+      } else {
+        void runtime.retryOfflineHost(current.serverId).catch(() => undefined);
       }
+      void refreshDesktop?.().catch(() => undefined);
       const online = await waitForHostOnline(current.serverId, WORKSHOP_CONNECT_TIMEOUT_MS);
-      await refreshDesktop?.();
-      if (!online) {
+      if (!online && !isHostRuntimeConnected(runtime.getSnapshot(current.serverId))) {
         throw new Error(`Workshop daemon (${current.listen}) did not connect in time`);
       }
       return { serverId: current.serverId, repoDir: current.repoDir };

@@ -1050,10 +1050,9 @@ function WorkshopOfflineBanner({
 }) {
   const { t } = useTranslation();
   const detail = workshopDaemon?.error ?? workshop.workshopError ?? null;
-  const buttonLabel =
-    workshopDaemon?.status === "errored"
-      ? t("editable.restartWorkshop")
-      : t("editable.startWorkshop");
+  let buttonLabel = t("editable.startWorkshop");
+  if (workshopDaemon?.status === "errored") buttonLabel = t("editable.restartWorkshop");
+  if (workshopDaemon?.status === "running") buttonLabel = t("editable.reconnectWorkshop");
   return (
     <div role="status" data-ed-workshop-offline="true" style={offlineBannerStyle}>
       <div style={offlineBannerTextWrapStyle}>
@@ -1565,10 +1564,9 @@ function useBranchActions({
       if (bridge) void run(() => bridge.useRecoveryRenderer());
     }),
     startWorkshop: useStableEvent(() => {
-      if (!workshop.startWorkshop) return;
-      void run(async () => {
-        await workshop.startWorkshop!();
-      });
+      // useWorkshop owns connection errors and clears them on a late handshake.
+      // Keep renderer failures independent of Workshop retries.
+      void workshop.startWorkshop?.().catch(() => undefined);
     }),
     pickFromPopover: useStableEvent(() => {
       closePopover();
@@ -1791,7 +1789,7 @@ function StatusPopoverPanel({
       recovery={summary.recovery}
       busy={actions.busy}
       syncMessage={actions.syncMessage}
-      errorText={actions.failed ?? workshop.workshopError ?? null}
+      errorText={actions.failed}
       onPick={actions.pickFromPopover}
       onLoadBranch={actions.loadBranch}
       onReloadLoaded={actions.reloadLoaded}
